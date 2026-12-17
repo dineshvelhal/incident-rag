@@ -1,0 +1,35 @@
+# Maps canonical incident fields to the column headers a ServiceNow CSV export may use.
+#
+# ServiceNow exports either field names (short_description) or labels (Short description),
+# depending on instance settings. Matching is case-insensitive and ignores spaces, dots,
+# underscores and hyphens, so "Short description", "short_description" and "SHORT-DESCRIPTION"
+# all match the alias "short_description".
+#
+# Add an alias here if your export uses a header that is not recognised: the convert step
+# prints every unmapped column so you can see what to add.
+
+required: [incident_id, short_description]
+
+fields:
+  incident_id:        [number, incident number, incident]
+  opened_at:          [opened_at, opened, opened on, created, sys_created_on]
+  resolved_at:        [resolved_at, resolved, resolved on]
+  closed_at:          [closed_at, closed, closed on]
+  sys_updated_on:     [sys_updated_on, updated, updated on, last updated]
+  priority:           [priority]
+  impact:             [impact]
+  urgency:            [urgency]
+  state:              [state, incident_state, incident state, status]
+  category:           [category]
+  subcategory:        [subcategory]
+  cmdb_ci:            [cmdb_ci, configuration item, ci]
+  business_service:   [business_service, service, business service]
+  assignment_group:   [assignment_group, assignment group]
+  assigned_to:        [assigned_to, assigned to]
+  caller:             [caller_id, caller]
+  short_description:  [short_description, short description]
+  description:        [description]
+  close_code:         [close_code, resolution code, close code]
+  close_notes:        [close_notes, resolution notes, close notes]
+  work_notes:         [work_notes, work notes, comments_and_work_notes, comments and work notes]
+  comments:           [comments, additional comments]
