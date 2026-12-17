@@ -8,3 +8,6 @@ data/
 
 # IDE
 .idea/
+
+# Local notes (not published)
+INTERVIEW_PREP.md

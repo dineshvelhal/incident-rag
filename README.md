@@ -58,6 +58,9 @@ pip install -e ".[dev]"
 cp .env.example .env        # then put your ANTHROPIC_API_KEY in .env
 ```
 
+To install the exact versions this project was tested with, use
+`pip install -r requirements.txt` instead of `pip install -e ".[dev]"`.
+
 Load data: export incidents from ServiceNow (see below) into `data/landing/`, or try the bundled
 sample of 10 made-up incidents:
 
