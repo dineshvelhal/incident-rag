@@ -38,7 +38,7 @@ class FakeEmbeddings(Embeddings):
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
-    s = Settings(data_dir=tmp_path / "data", column_map_path=PROJECT_ROOT / "config" / "column_map.yaml", source_timezone="UTC")
+    s = Settings(data_dir=tmp_path / "data", column_map_path=PROJECT_ROOT / "config" / "column_map.yaml", source_timezone="UTC", kb_opened_before=None, kb_closed_only=False)
     s.ensure_dirs()
     return s
 

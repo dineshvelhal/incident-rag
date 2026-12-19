@@ -68,6 +68,8 @@ alternatives that were considered.
 
 ## ADR-005: CSV export now, ServiceNow Table API later
 
+**Status.** Extended by [ADR-012](#adr-012-rest-api-for-the-incident-dataset). CSV export is still supported.
+
 **Context.** The source is a ServiceNow developer instance with 50–70 incidents. The user can export CSV today.
 
 **Decision.** Build a CSV converter that tolerates header style, BOM, multi-line text and date formats, configured by `column_map.yaml`.
@@ -153,3 +155,15 @@ alternatives that were considered.
 **Decision.** Neither silver nor gold is partitioned.
 
 **Consequences.** At tens to thousands of rows, partitioning would only create many tiny files. Revisit at around 1M+ rows: partition silver by `opened_month`, or use Z-order on `cmdb_ci` with `optimize`.
+
+---
+
+## ADR-012: REST API for the incident dataset
+
+**Context.** The 500 dataset incidents have to be created in ServiceNow, and only the 400 historical ones may come back into the knowledge base.
+
+**Decision.** Use the Table API with basic auth. Pulled incidents are written as a CSV into the landing folder, so conversion, ingest and indexing stay as they are. The limit on what may enter the knowledge base is enforced in `ingest`, not in the pull.
+
+**Consequences.** One set of normalisation rules serves both routes. A CSV upload cannot bring a test ticket in by accident. Credentials are now needed, but only for `incident-rag dataset`.
+
+**Alternatives.** An import set with a transform map can switch business rules off, but needs set-up on the instance. It remains the fallback if an instance doesn't keep historical dates.

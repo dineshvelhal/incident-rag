@@ -99,7 +99,7 @@ You can also upload CSV exports from the app's sidebar. The first run downloads 
 pytest
 ```
 
-The tests (23) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
+The tests (54) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
 API calls and don't need an API key.
 
 ## Exporting incidents from ServiceNow
@@ -130,6 +130,7 @@ CSV, because exported dates carry no offset.
 | `incident-rag search "query" [-k 5] [--ci X] [--priority P1] [--state New]` | hybrid search, no LLM |
 | `incident-rag ask "question"` | one question to the agent |
 | `incident-rag history` | Delta commit history of both tables |
+| `incident-rag dataset ...` | build 500 test incidents, load them into ServiceNow over REST, pull the history back ([details](docs/09-incident-dataset.md)) |
 
 ## Documentation
 
@@ -143,6 +144,7 @@ CSV, because exported dates carry no offset.
 | [06 Agent and tools](docs/06-agent-and-tools.md) | agent graph, prompt, tool contracts, retrieval tuning, Claude settings |
 | [07 Development](docs/07-development.md) | setup, configuration, tests, conventions, how to extend |
 | [08 Operations](docs/08-operations.md) | routine runs, Delta maintenance, troubleshooting, cost, roadmap |
+| [09 Incident dataset](docs/09-incident-dataset.md) | the 400 historical and 100 test incidents, and how they are loaded |
 
 ## License
 

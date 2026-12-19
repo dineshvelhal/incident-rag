@@ -31,6 +31,8 @@ class PipelineResult:
         if self.ingested:
             i = self.ingested
             lines.append(f"ingest   {i.source_rows} incidents from {i.files} file(s): {i.inserted} inserted, {i.updated} updated (silver v{i.version})")
+            if i.excluded:
+                lines.append(f"         kept out by knowledge base limits: {i.excluded}")
         if self.indexed:
             x = self.indexed
             lines.append(

@@ -1,0 +1,733 @@
+# Problem catalogue for PAYMENTS-CORE. Every fact in a generated ticket comes from this file;
+# the LLM only chooses the wording. See docs/09-incident-dataset.md for the field reference.
+#
+#   symptoms  what a user or monitor can see (allowed in test tickets)
+#   signals   exact strings from logs/alerts (allowed in test tickets)
+#   evidence  what support finds while investigating (history only)
+#   leak      words that would give the cause away; never allowed in a test ticket for this cause
+#   fixes     ordered steps, with the period in which that fix was the one in use
+
+ci: PAYMENTS-CORE
+code: pay
+description: "Card payment processing platform: authorisation, capture, settlement, refunds and reconciliation. Java services on Linux, Oracle database PAYDB01, IBM MQ queue manager PAYQM1, HSM pair hsm-a/hsm-b, external acquirers Norvia and Calder."
+business_service: Payment Processing
+components: "pay-auth-svc (authorisation), pay-capture-svc, pay-refund-svc, pay-callback-svc (3-D Secure), pay-fraud-svc, pay-settle-batch, pay-recon-job, pay-fx-loader"
+
+families:
+  # ---------------------------------------------------------------- frequent
+  - id: pay-db-pool
+    title: Database connection pool exhaustion
+    count: 28
+    category: database
+    group: Database Operations
+    levels: [[1, 1], [1, 2], [2, 1], [2, 2]]
+    peak: business
+    symptoms:
+      - "card authorisations slow, then failing with a generic error"
+      - "payment response time above 20 seconds"
+      - "failures come in waves and clear for a while after a restart"
+    signals:
+      - "HikariPool-1 - Connection is not available, request timed out after 30000ms"
+      - "pay-auth-svc HTTP 503 rate above 5%"
+    causes:
+      - id: pay-db-pool-leak
+        cause: "pay-auth-svc leaks database connections: the decline path returns without closing its connection, so the pool slowly fills with idle connections."
+        evidence:
+          - "pool metrics show active=60 idle=0 waiting above 100"
+          - "v$session on PAYDB01 shows about 60 INACTIVE sessions from pay-auth-svc, with no blocking session"
+          - "active connections climb steadily after each restart and never drop"
+        distinguish: "Pool active count stays at maximum while Oracle sessions are INACTIVE and unblocked. If sessions are ACTIVE and waiting on a row lock, it is a blocking lock instead."
+        leak: ["connection leak", "leaking", "decline path", "4.18.2"]
+        fixes:
+          - id: pay-db-pool-restart
+            from: 2026-07-01
+            until: 2026-09-09
+            outcome: workaround
+            steps:
+              - "Confirm on the pay-auth-svc dashboard that pool active equals the maximum and threads are waiting"
+              - "Check v$session on PAYDB01 to rule out a blocking session"
+              - "Restart the pay-auth-svc nodes one at a time, waiting for the health check before the next node"
+              - "Raise maximumPoolSize from 60 to 100 to delay the next occurrence"
+            verify: "Pool active falls below 30 and the 503 rate returns to under 0.1%"
+          - id: pay-db-pool-release
+            from: 2026-09-10
+            outcome: permanent
+            steps:
+              - "Confirm the affected node is running a pay-auth-svc version older than 4.18.2"
+              - "Deploy pay-auth-svc 4.18.2, which closes the connection on the decline path"
+              - "Set maximumPoolSize back to 60 and leakDetectionThreshold to 20000 ms"
+              - "Do not rely on restarts or a larger pool: both only postpone the failure"
+            verify: "Pool active stays flat for 24 hours and no leak detection warnings are logged"
+
+  - id: pay-mq-backlog
+    title: IBM MQ authorisation queue backlog
+    count: 26
+    category: software
+    group: Integration Support
+    levels: [[1, 2], [2, 1], [2, 2], [2, 3]]
+    peak: business
+    symptoms:
+      - "payments stay in Pending and confirm many minutes later"
+      - "merchants report customers charged but order not confirmed"
+      - "payment timeouts at the till although cards are valid"
+    signals:
+      - "MQ alert: PAY.AUTH.REQ depth above 5000 on PAYQM1"
+      - "AMQ9999E: Channel 'PAY.TO.NORVIA' to host ended abnormally"
+    causes:
+      - id: pay-mq-channel
+        clue: "The messages piling up are the ones waiting to leave for Norvia. Internal processing keeps up and its workers are idle."
+        weight: 3
+        cause: "The sender channel PAY.TO.NORVIA went into RETRYING after a network interruption and did not restart on its own because its long retry interval is 20 minutes."
+        evidence:
+          - "DISPLAY CHSTATUS(PAY.TO.NORVIA) shows STATUS(RETRYING)"
+          - "transmission queue depth rises while consumers on PAY.AUTH.REQ are connected and idle"
+        distinguish: "Channel status is RETRYING and the transmission queue is the one growing. Consumers are healthy."
+        leak: ["RETRYING", "channel retry", "long retry interval", "LONGTMR"]
+        fixes:
+          - id: pay-mq-channel-restart
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "In runmqsc on PAYQM1 run DISPLAY CHSTATUS(PAY.TO.NORVIA) and confirm RETRYING"
+              - "Test that the Norvia MQ host is reachable on port 1414"
+              - "Run STOP CHANNEL(PAY.TO.NORVIA), then START CHANNEL(PAY.TO.NORVIA)"
+              - "Set LONGTMR on the channel to 60 seconds so that it recovers by itself"
+            verify: "Channel shows RUNNING and the transmission queue drains to under 50 messages"
+      - id: pay-mq-poison
+        clue: "All MQ channels show as running, and the same error repeats in the pay-auth-svc log many times per second."
+        signals:
+          - "MQ alert: PAY.AUTH.REQ depth above 5000 on PAYQM1"
+        weight: 2
+        cause: "A malformed message is rolled back and redelivered endlessly because BOTHRESH is 0 on PAY.AUTH.REQ, which blocks the consumer threads."
+        evidence:
+          - "the message at the head of PAY.AUTH.REQ has a backout count in the thousands"
+          - "pay-auth-svc logs the same JMSMessageID and a parse exception every few milliseconds"
+          - "all channels are RUNNING"
+        distinguish: "Channels are RUNNING but one message has a very high backout count."
+        leak: ["poison", "backout", "BOTHRESH", "malformed message"]
+        fixes:
+          - id: pay-mq-poison-backout
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Browse PAY.AUTH.REQ and note the message ID with the high backout count"
+              - "Move that message to PAY.AUTH.BACKOUT, keeping a copy for the development team"
+              - "Set BOTHRESH(5) and BOQNAME(PAY.AUTH.BACKOUT) on PAY.AUTH.REQ"
+              - "Re-enter the affected payment manually once the payload has been corrected"
+            verify: "Queue depth falls steadily and no message has a backout count above 5"
+
+  - id: pay-acq-timeout
+    title: Acquirer endpoint timeouts
+    count: 24
+    category: network
+    group: Payments Support
+    levels: [[1, 1], [1, 2], [2, 2]]
+    peak: business
+    symptoms:
+      - "card payments time out for some card types while others work"
+      - "payment timeouts reported by several merchants at once"
+      - "authorisation approval rate dropped sharply"
+    signals:
+      - "java.net.SocketTimeoutException: Read timed out calling auth.norvia.example"
+      - "Norvia authorisation success rate below 80%"
+    causes:
+      - id: pay-acq-outage
+        clue: "Connections to Norvia open normally, but each reply takes more than 30 seconds. Calder traffic is normal."
+        weight: 3
+        cause: "The Norvia acquirer had a degraded data centre and was answering slowly. The fault was on the acquirer's side."
+        evidence:
+          - "only transactions routed to Norvia fail, Calder traffic is normal"
+          - "TCP connection opens at once but the response takes more than 30 seconds"
+          - "Norvia status page confirms degraded authorisation service"
+        distinguish: "Failures affect one acquirer only, and the connection opens but the response is slow."
+        leak: ["acquirer outage", "degraded data centre", "failover to Calder", "reroute"]
+        fixes:
+          - id: pay-acq-failover
+            from: 2026-07-01
+            outcome: workaround
+            steps:
+              - "Compare success rates per acquirer on the routing dashboard to confirm only Norvia is affected"
+              - "Open a priority case with the Norvia operations desk"
+              - "Set routing rule ACQ_PRIMARY to CALDER for the affected card types"
+              - "When Norvia confirms recovery, move 10% of traffic back, then 100% after 30 minutes"
+            verify: "Authorisation success rate returns above 97% on the rerouted traffic"
+      - id: pay-acq-firewall
+        clue: "About half of the calls to Norvia never manage to connect. The other half are answered at normal speed. Calder traffic is normal."
+        signals:
+          - "Norvia authorisation success rate below 80%"
+        weight: 2
+        cause: "Norvia added new endpoint IP addresses that were missing from our outbound firewall rule, so connections to those addresses were dropped."
+        evidence:
+          - "about half of the calls fail, in line with DNS round robin"
+          - "the TCP connection itself never opens to 203.0.113.48 and 203.0.113.49, other addresses work"
+          - "firewall log shows drops on rule OUT-ACQ-NORVIA"
+        distinguish: "The TCP connection never opens, and only to some of the resolved IP addresses."
+        leak: ["firewall", "OUT-ACQ-NORVIA", "203.0.113.48", "IP address"]
+        fixes:
+          - id: pay-acq-firewall-rule
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Resolve auth.norvia.example and test port 443 to each returned address from a payment node"
+              - "Check the outbound firewall log for drops on rule OUT-ACQ-NORVIA"
+              - "Raise an emergency change to add the missing addresses to the rule"
+              - "Subscribe the team mailbox to Norvia's network change notices"
+            verify: "Port 443 opens to every resolved address from every payment node"
+
+  - id: pay-settle-fail
+    title: Settlement batch failure
+    count: 22
+    category: software
+    group: Payments Support
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: month_end
+    symptoms:
+      - "settlement file not delivered to the acquirer by the 02:00 cut-off"
+      - "finance reports that merchant payouts are missing for the previous day"
+      - "overnight settlement job shown as failed or still running"
+    signals:
+      - "pay-settle-batch exit code 12 at step GENERATE_FILE"
+      - "ALERT: settlement file for CALDER not transmitted by 02:00"
+    causes:
+      - id: pay-settle-baddata
+        clue: "The job stopped within minutes of starting, and there is no new settlement file in the outbound folder."
+        weight: 3
+        cause: "One capture record had an empty merchant category code, and the file generator stops on the first invalid record."
+        evidence:
+          - "job log ends with IllegalArgumentException: merchantCategoryCode must be 4 digits"
+          - "a query on SETTLEMENT_QUEUE finds a newly onboarded merchant with a null category code"
+        distinguish: "The job fails within minutes at GENERATE_FILE with a validation exception naming a field."
+        leak: ["merchant category code", "merchantCategoryCode", "null category", "invalid record"]
+        fixes:
+          - id: pay-settle-baddata-fix
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Open the pay-settle-batch log and find the merchant ID in the validation exception"
+              - "Correct the merchant category code in the merchant profile screen"
+              - "Restart the job from step GENERATE_FILE, not from the beginning, to avoid settling twice"
+              - "Send the file to the acquirer's late window and tell finance"
+            verify: "Acquirer acknowledgement file is received and its totals match the capture totals"
+      - id: pay-settle-sftp
+        clue: "The finished settlement file is in the outbound folder, but it was never sent to Calder."
+        signals:
+          - "ALERT: settlement file for CALDER not transmitted by 02:00"
+        weight: 2
+        cause: "The acquirer rotated its SFTP host key, so the transfer step refused the connection."
+        evidence:
+          - "settlement file was generated correctly and is present in the outbound folder"
+          - "transfer log shows Host key verification failed for sftp.calder.example"
+        distinguish: "The file exists in the outbound folder and only the transfer failed."
+        leak: ["host key", "known_hosts", "rotated"]
+        fixes:
+          - id: pay-settle-sftp-hostkey
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Confirm that the settlement file exists in the outbound folder"
+              - "Get the new host key fingerprint from Calder by phone, using the number on file"
+              - "Update known_hosts for the batch user only after the fingerprint matches"
+              - "Run the TRANSMIT_FILE step again"
+            verify: "Transfer log shows upload complete and Calder confirms receipt"
+
+  # ---------------------------------------------------------------- medium
+  - id: pay-duplicate
+    title: Duplicate card charges
+    count: 14
+    category: software
+    group: Payments Support
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: business
+    symptoms:
+      - "customers charged twice for the same order"
+      - "two captures with the same amount a few seconds apart"
+      - "merchant asks for the second charge to be reversed"
+    signals:
+      - "duplicate capture report lists pairs with the same merchant reference"
+    causes:
+      - id: pay-duplicate-retry
+        cause: "pay-capture-svc retries a capture after a 10 second timeout without sending an idempotency key, so the acquirer processes both requests."
+        evidence:
+          - "both captures carry the same merchant reference but different request IDs, 10 to 12 seconds apart"
+          - "the first call timed out on our side but was approved by the acquirer"
+        distinguish: "The pair is 10 to 12 seconds apart with the same merchant reference. Two different references would mean the customer ordered twice."
+        leak: ["idempotency", "retry", "retries", "3.9.0"]
+        fixes:
+          - id: pay-duplicate-manual
+            from: 2026-07-01
+            until: 2026-09-21
+            outcome: workaround
+            steps:
+              - "Run the duplicate capture report for the affected period"
+              - "Check that both captures have the same merchant reference"
+              - "Void the second capture if it is not settled, otherwise issue a refund"
+              - "Set capture.retry.enabled to false until a code fix is available"
+            verify: "Duplicate capture report is empty for the following day"
+          - id: pay-duplicate-idempotency
+            from: 2026-09-22
+            outcome: permanent
+            steps:
+              - "Void or refund the second capture for each pair in the duplicate capture report"
+              - "Confirm that this country still runs a pay-capture-svc version older than 3.9.0"
+              - "Deploy pay-capture-svc 3.9.0, which sends an Idempotency-Key with every capture"
+              - "Set capture.retry.enabled back to true, because disabling it caused lost captures"
+              - "Confirm in the acquirer log that a repeated key returns the original result"
+            verify: "No new pairs in the duplicate capture report for 7 days with retries enabled"
+
+  - id: pay-db-lock
+    title: Oracle blocking locks
+    count: 13
+    category: database
+    group: Database Operations
+    levels: [[1, 1], [1, 2], [2, 2]]
+    peak: business
+    symptoms:
+      - "payment status updates hang"
+      - "card payments time out across all card types"
+      - "support console freezes when opening a transaction"
+    signals:
+      - "ORA-00054: resource busy and acquire with NOWAIT specified"
+      - "PAYDB01 average active sessions above 80"
+    causes:
+      - id: pay-db-lock-adhoc
+        cause: "A support user's SQL session updated PAYMENT_TXN rows and was left open without a commit, which blocked the application sessions."
+        evidence:
+          - "v$session shows many ACTIVE sessions waiting on enq: TX - row lock contention"
+          - "the blocking session is a SQL Developer client that has been idle for over 40 minutes"
+        distinguish: "Sessions are ACTIVE and wait on a TX row lock with one blocking session. In pool exhaustion they are INACTIVE and unblocked."
+        leak: ["blocking session", "uncommitted", "SQL Developer", "row lock"]
+        fixes:
+          - id: pay-db-lock-kill
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Query v$session for blocking_session and identify the user and program at the head of the chain"
+              - "Contact that user and ask for a commit or rollback"
+              - "If there is no reply within 5 minutes, end only the head blocker with ALTER SYSTEM KILL SESSION"
+              - "Set a 15 minute idle time limit on the support database profile"
+            verify: "No sessions are waiting on TX row lock contention and average active sessions are under 20"
+
+  - id: pay-jvm-gc
+    title: Long garbage collection pauses in the fraud service
+    count: 12
+    category: software
+    group: Payments Support
+    levels: [[2, 1], [2, 2], [2, 3]]
+    peak: business
+    symptoms:
+      - "all payments pause for several seconds at a time, then catch up"
+      - "fraud scoring slow or unavailable"
+      - "high CPU on the pay-fraud-svc nodes"
+    signals:
+      - "pay-fraud-svc health check failed 3 of 3"
+      - "java.lang.OutOfMemoryError: Java heap space"
+    causes:
+      - id: pay-jvm-cache
+        cause: "The device fingerprint cache in pay-fraud-svc has no size limit and fills the old generation until the JVM does back-to-back full collections."
+        evidence:
+          - "GC log shows full collections of 6 to 9 seconds, back to back"
+          - "heap dump shows DeviceFingerprintCache holding 70% of the heap"
+        distinguish: "GC log shows full collections that free almost nothing, and a single cache dominates the heap dump."
+        leak: ["garbage", "GC", "DeviceFingerprintCache", "fingerprint cache", "heap dump"]
+        fixes:
+          - id: pay-jvm-cache-limit
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Take the affected node out of the load balancer"
+              - "Capture a heap dump before restarting, so that the evidence is not lost"
+              - "Set fraud.fingerprint.cache.maxEntries to 200000 and its expiry to 30 minutes"
+              - "Restart the node and return it to the load balancer, then repeat for the other nodes"
+            verify: "Old generation stays under 65% after a full day and pauses are below 300 ms"
+
+  - id: pay-3ds-callback
+    title: 3-D Secure callback failures
+    count: 12
+    category: software
+    group: Integration Support
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: release
+    symptoms:
+      - "customer approves the payment in the bank app but the page never moves on"
+      - "3-D Secure challenges end in an authentication failed message"
+      - "only payments that need a bank challenge are affected"
+    signals:
+      - "pay-callback-svc returned HTTP 403 for /3ds/notify"
+      - "3DS challenge completion rate below 60%"
+    causes:
+      - id: pay-3ds-waf
+        cause: "A web application firewall rule update treated the base64 cres field in the bank callback as an injection attempt and blocked it."
+        evidence:
+          - "WAF log shows rule 942440 blocking POST /3ds/notify"
+          - "pay-callback-svc itself never receives the request"
+          - "the problem began within an hour of the WAF rule set update"
+        distinguish: "The 403 comes from the WAF, and the request is missing from the pay-callback-svc log."
+        leak: ["WAF", "942440", "web application firewall", "rule set"]
+        fixes:
+          - id: pay-3ds-waf-exclusion
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Search the WAF log for blocked POST requests to /3ds/notify and note the rule ID"
+              - "Confirm that the same requests are missing from the pay-callback-svc log"
+              - "Add an exclusion for rule 942440 limited to the cres parameter on /3ds/notify"
+              - "Keep the rule active for every other path"
+            verify: "Test card challenge completes and the completion rate returns above 90%"
+
+  - id: pay-refund-stuck
+    title: Refunds stuck in processing
+    count: 11
+    category: software
+    group: Payments Support
+    levels: [[2, 2], [2, 3], [3, 2], [3, 3]]
+    peak: business
+    symptoms:
+      - "refunds show Processing for several days"
+      - "customers have not received their refund"
+      - "refund cannot be sent again because it is already in progress"
+    signals:
+      - "REFUND_JOB status PROCESSING older than 24h"
+    causes:
+      - id: pay-refund-orphan
+        cause: "pay-refund-svc was restarted in the middle of a run, and refunds claimed by the stopped worker are never released."
+        evidence:
+          - "stuck rows in REFUND_JOB all have the same worker_id, which no longer exists"
+          - "claimed_at matches the time of a pay-refund-svc restart"
+          - "the acquirer has no record of these refunds"
+        distinguish: "The worker_id on the stuck rows belongs to an instance that is no longer running."
+        leak: ["worker_id", "orphan", "claimed", "stopped worker"]
+        fixes:
+          - id: pay-refund-release
+            from: 2026-07-01
+            outcome: workaround
+            steps:
+              - "List REFUND_JOB rows in PROCESSING older than 24 hours with their worker_id"
+              - "Check with the acquirer portal that none of these refunds was already paid"
+              - "Run the admin action Release Stuck Refunds for that worker_id"
+              - "Watch the next scheduled run pick them up"
+            verify: "Released refunds reach Completed and appear in the acquirer portal"
+
+  - id: pay-recon-mismatch
+    title: Reconciliation mismatch
+    count: 11
+    category: software
+    group: Payments Support
+    levels: [[2, 2], [2, 3], [3, 2]]
+    peak: month_end
+    symptoms:
+      - "daily reconciliation report shows unmatched transactions"
+      - "finance totals differ from the acquirer statement"
+      - "the same transactions match on the next day's report"
+    signals:
+      - "pay-recon-job finished with status WARN: unmatched items above threshold"
+    causes:
+      - id: pay-recon-timezone
+        cause: "pay-recon-job cuts the day at midnight local time while the Calder statement uses UTC, so late evening transactions land on different days."
+        evidence:
+          - "every unmatched item was captured between 23:00 and 01:00"
+          - "the amounts match exactly the items reported one day later"
+        distinguish: "All unmatched items fall close to midnight and reappear as matches the next day."
+        leak: ["UTC", "time zone", "timezone", "midnight"]
+        fixes:
+          - id: pay-recon-utc
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Export the unmatched items and sort them by capture time"
+              - "Set recon.cutoff.zone to UTC in the pay-recon-job configuration"
+              - "Run the job again for the affected dates"
+              - "Send finance the corrected report"
+            verify: "Unmatched count is under 5 for the rerun dates"
+
+  # ---------------------------------------------------------------- rare
+  - id: pay-acq-cert
+    title: Acquirer client certificate expiry
+    count: 5
+    category: network
+    group: Platform Operations
+    levels: [[1, 1], [1, 2]]
+    peak: anytime
+    symptoms:
+      - "every payment to one acquirer fails at once"
+      - "failures began suddenly at an exact time with no release"
+    signals:
+      - "javax.net.ssl.SSLHandshakeException: Received fatal alert: certificate_expired"
+    causes:
+      - id: pay-acq-cert-expired
+        clue: "Only payments that go through Calder fail, and all of them do. Norvia is normal."
+        cause: "The mutual TLS client certificate used for Calder expired. It was missing from the certificate inventory, so no reminder was sent."
+        evidence:
+          - "keytool shows that the client certificate calder-mtls has passed its valid-until date"
+          - "the server certificate presented by Calder is valid"
+        distinguish: "Our client certificate has expired, not the acquirer's server certificate."
+        leak: ["client certificate", "mTLS", "mutual TLS", "keystore", "calder-mtls"]
+        fixes:
+          - id: pay-acq-cert-renew
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check the valid-until date of calder-mtls in the payment keystore with keytool"
+              - "Request a new certificate from the internal CA and send the public part to Calder for registration"
+              - "Import the new certificate and restart the pay-auth-svc nodes one at a time"
+              - "Add the certificate to the inventory with reminders at 60, 30 and 7 days"
+            verify: "Handshake to Calder succeeds from every node and approvals resume"
+
+  - id: pay-tablespace
+    title: Oracle tablespace full
+    count: 5
+    category: database
+    group: Database Operations
+    levels: [[1, 1], [1, 2]]
+    peak: month_end
+    symptoms:
+      - "new payments cannot be saved"
+      - "payment lookups work but every new payment fails"
+    signals:
+      - "ORA-01653: unable to extend table PAY.AUDIT_EVENT in tablespace PAY_DATA"
+    causes:
+      - id: pay-tablespace-audit
+        cause: "The AUDIT_EVENT purge job had been disabled during a migration, so audit rows filled the PAY_DATA tablespace."
+        evidence:
+          - "AUDIT_EVENT holds 14 months of rows against a 90 day retention policy"
+          - "scheduler job PURGE_AUDIT_EVENT is DISABLED"
+        distinguish: "Reads work and only inserts fail, with ORA-01653 in the log."
+        leak: ["purge", "PURGE_AUDIT_EVENT", "retention"]
+        fixes:
+          - id: pay-tablespace-extend
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Add a 20 GB data file to PAY_DATA to restore service"
+              - "Enable the scheduler job PURGE_AUDIT_EVENT"
+              - "Drop AUDIT_EVENT partitions older than 90 days after the audit team confirms the archive copy"
+              - "Set a tablespace alert at 85% used"
+            verify: "Inserts succeed and PAY_DATA is below 70% used"
+
+  - id: pay-hsm
+    title: HSM sessions exhausted
+    count: 5
+    category: hardware
+    group: Platform Operations
+    levels: [[1, 1], [1, 2]]
+    peak: business
+    symptoms:
+      - "PIN and card verification fail for about half of the payments"
+      - "authorisation errors mention a cryptographic service"
+    signals:
+      - "CKR_SESSION_COUNT: HSM session limit reached"
+    causes:
+      - id: pay-hsm-failover
+        cause: "hsm-a left the load balanced group after a firmware reboot, so hsm-b carried all sessions and reached its limit."
+        evidence:
+          - "hsm-b shows 2048 of 2048 sessions in use, hsm-a shows 0"
+          - "hsm-a is online but its partition is not activated"
+        distinguish: "All sessions are on one HSM while the other is online with an inactive partition."
+        leak: ["hsm-a", "hsm-b", "partition", "firmware"]
+        fixes:
+          - id: pay-hsm-activate
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Compare session counts on hsm-a and hsm-b"
+              - "Ask two key custodians to activate the payment partition on hsm-a"
+              - "Add hsm-a back to the group and restart the crypto client on each payment node in turn"
+              - "Add a partition status check to the HSM reboot runbook"
+            verify: "Sessions are shared evenly and no CKR_SESSION_COUNT errors appear for an hour"
+
+  - id: pay-fx-stale
+    title: Stale foreign exchange rates
+    count: 4
+    category: software
+    group: Integration Support
+    levels: [[2, 2], [2, 3]]
+    peak: anytime
+    symptoms:
+      - "foreign currency payments use an old exchange rate"
+      - "converted amount differs from the published rate of the day"
+    signals:
+      - "FX_RATE last update older than 24h"
+    causes:
+      - id: pay-fx-schema
+        cause: "The rate provider added a column to the daily CSV, and pay-fx-loader rejects files with an unexpected column count."
+        evidence:
+          - "pay-fx-loader log says expected 6 columns, found 7"
+          - "the daily file arrived on time in the inbound folder"
+        distinguish: "The file arrived on time but was rejected because of its column count."
+        leak: ["column", "7 columns", "CSV"]
+        fixes:
+          - id: pay-fx-header
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check that the rate file is present in the inbound folder"
+              - "Set fx.loader.mapping to BY_HEADER so that extra columns are ignored"
+              - "Run pay-fx-loader again for the missing dates"
+              - "Give finance the list of payments converted at the old rate"
+            verify: "FX_RATE shows today's date and a test conversion matches the published rate"
+
+  - id: pay-fraud-decline
+    title: False fraud declines
+    count: 4
+    category: software
+    group: Payments Support
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: release
+    symptoms:
+      - "genuine customers declined with suspected fraud"
+      - "declines concentrated on one country or one merchant"
+    signals:
+      - "fraud decline rate above 12% (normal 2%)"
+    causes:
+      - id: pay-fraud-threshold
+        cause: "A rule deployment set the velocity threshold to 2 payments per hour instead of 20."
+        evidence:
+          - "rule VELOCITY_CARD_1H accounts for 90% of the declines"
+          - "rule history shows the limit changed from 20 to 2 that morning"
+        distinguish: "One rule causes nearly all declines, and its history shows a recent change."
+        leak: ["VELOCITY_CARD_1H", "threshold", "velocity"]
+        fixes:
+          - id: pay-fraud-rollback
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Group declines by rule ID in the fraud console"
+              - "Compare the current VELOCITY_CARD_1H limit with the previous version"
+              - "Roll back to the previous rule version, with approval from the fraud manager"
+              - "Make a second reviewer mandatory for rule changes"
+            verify: "Fraud decline rate returns to about 2% within 30 minutes"
+
+  - id: pay-log-disk
+    title: Payment node disk full
+    count: 4
+    category: hardware
+    group: Platform Operations
+    levels: [[2, 1], [2, 2]]
+    peak: anytime
+    symptoms:
+      - "one payment node stopped answering while the others are fine"
+      - "a fraction of payments fails, roughly one in four"
+    signals:
+      - "No space left on device on paynode-03 /var/log"
+    causes:
+      - id: pay-log-debug
+        cause: "Debug logging was left on after an earlier investigation and filled the log volume."
+        evidence:
+          - "root logger level is DEBUG on this node only"
+          - "pay-auth.log is growing by 4 GB per hour"
+        distinguish: "One node only, with the root logger at DEBUG."
+        leak: ["debug", "logger", "log level"]
+        fixes:
+          - id: pay-log-level
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Take the node out of the load balancer"
+              - "Set the root logger back to INFO"
+              - "Compress the old logs and move them to the archive share"
+              - "Return the node to the load balancer and add an 80% disk alert"
+            verify: "The /var/log volume is under 50% and the node passes its health check"
+
+  # ---------------------------------------------------------------- unseen: test tickets only
+  - id: pay-new-bin
+    title: New card range not recognised
+    count: 0
+    category: software
+    group: Payments Support
+    levels: [[2, 2], [2, 3]]
+    peak: business
+    symptoms:
+      - "customers with newly issued cards from one bank cannot pay"
+      - "the form says the card number is not valid, older cards from the same bank work"
+    signals: ["UNSUPPORTED_CARD_RANGE returned by card lookup"]
+    causes:
+      - id: pay-new-bin-table
+        cause: "The card range table does not contain the issuer's new range."
+        evidence: ["card lookup table is three months old"]
+        distinguish: "Only cards in one new number range fail."
+        leak: ["BIN table", "range table"]
+        fixes: []
+
+  - id: pay-clock-drift
+    title: Clock drift on a payment node
+    count: 0
+    category: hardware
+    group: Platform Operations
+    levels: [[2, 2], [2, 1]]
+    peak: anytime
+    symptoms:
+      - "some payments rejected by the acquirer with a message about the request time"
+      - "the rejected payments all come from the same server"
+    signals: ["Calder reject reason 94: request timestamp outside permitted window"]
+    causes:
+      - id: pay-clock-drift-ntp
+        cause: "Time synchronisation stopped on one node and its clock is four minutes slow."
+        evidence: ["chronyd is not running on the node"]
+        distinguish: "One node only, with a timestamp reject reason."
+        leak: ["NTP", "chrony", "clock drift"]
+        fixes: []
+
+  - id: pay-currency-decimals
+    title: Wrong amounts in a zero-decimal currency
+    count: 0
+    category: software
+    group: Payments Support
+    levels: [[1, 2], [2, 2]]
+    peak: business
+    symptoms:
+      - "customers paying in Japanese yen are charged 100 times the order amount"
+      - "other currencies are correct, problem started when a merchant enabled yen"
+    signals: ["amount mismatch alert: currency JPY"]
+    causes:
+      - id: pay-currency-decimals-exp
+        cause: "Amounts are always multiplied by 100, which is wrong for currencies with no decimals."
+        evidence: ["amount conversion ignores the currency exponent"]
+        distinguish: "Only currencies without decimals are affected."
+        leak: ["exponent", "multiplied", "minor unit"]
+        fixes: []
+
+  - id: pay-report-access
+    title: Payment reports unavailable after role change
+    count: 0
+    category: inquiry
+    group: Payments Support
+    levels: [[3, 2], [3, 3]]
+    peak: business
+    symptoms:
+      - "finance users no longer see the chargeback report in the payment console"
+      - "payments themselves are fine, other reports still open"
+    signals: ["Access denied: report CHARGEBACK_SUMMARY"]
+    causes:
+      - id: pay-report-access-role
+        cause: "The finance role lost a report permission when roles were merged."
+        evidence: ["role FIN_VIEW has no CHARGEBACK_SUMMARY permission"]
+        distinguish: "Only one report and one role are affected."
+        leak: ["FIN_VIEW", "roles were merged"]
+        fixes: []
+
+# Symptoms that several causes share. The right answer is a list of candidates plus the check
+# that separates them, not a single fix.
+ambiguous:
+  - id: pay-amb-timeout
+    symptom: "Card payments are timing out for customers. Started a short while ago. No error text or other detail available yet."
+    causes: [pay-db-pool-leak, pay-db-lock-adhoc, pay-acq-outage, pay-mq-channel]
+    check: "Compare success rate per acquirer first. If only one is affected, look at the acquirer. If all are, check v$session for blocking locks, then pool usage, then MQ channel status and queue depth."
+    category: software
+    levels: [[1, 2], [2, 2]]
+  - id: pay-amb-pending
+    symptom: "Payments sit in Pending for a long time and confirm late or not at all. It is not known whether this affects one acquirer or all of them."
+    causes: [pay-mq-channel, pay-mq-poison]
+    check: "Run DISPLAY CHSTATUS. RETRYING points to the channel. If channels are RUNNING, look for a message with a high backout count on PAY.AUTH.REQ."
+    category: software
+    levels: [[2, 2], [2, 1]]
+  - id: pay-amb-settlement
+    symptom: "Merchants did not get yesterday's payout and the acquirer says it has no settlement file. Nobody has looked at the job yet."
+    causes: [pay-settle-baddata, pay-settle-sftp]
+    check: "Look in the outbound folder. No file means generation failed, so read the job log for a validation exception. A file that is present means the transfer failed."
+    category: software
+    levels: [[1, 2], [2, 2]]
+  - id: pay-amb-partial
+    symptom: "Roughly half of card payments fail and the rest go through normally. No pattern found yet by card type or merchant."
+    causes: [pay-acq-firewall, pay-hsm-failover, pay-log-debug]
+    check: "Group failures by payment node, then by destination address. One node points to its disk, some acquirer addresses to the firewall, and cryptographic errors to the HSM pair."
+    category: software
+    levels: [[1, 2], [2, 1]]

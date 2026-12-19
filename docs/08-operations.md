@@ -79,7 +79,7 @@ Bronze files in `data/raw/` are the replayable record of every export. Keep them
 ## Security and data handling
 
 - Incident text returned by tools is sent to the Claude API. Don't load data that must not leave the network.
-- `.env` holds the API key and is git-ignored. Never commit it.
+- `.env` holds the API key and, if used, the ServiceNow password. It is git-ignored. Never commit it.
 - Tools are read-only. `incident_stats` cannot run arbitrary SQL.
 - The Streamlit app has no authentication. Run it on localhost or behind an authenticating proxy.
 
@@ -87,10 +87,10 @@ Bronze files in `data/raw/` are the replayable record of every export. Keep them
 
 | Item | Notes |
 |---|---|
-| ServiceNow Table API connector | scheduled pull of incidents updated since the last `sys_updated_on`, producing bronze directly |
+| ServiceNow Table API connector | the REST client exists (`servicenow/`) but pulls only the [test dataset](09-incident-dataset.md). Still open: scheduled pull of incidents updated since the last `sys_updated_on`, producing bronze directly |
 | Persistent conversations | `SqliteSaver` / Postgres checkpointer |
 | More record types | problems, changes, KB articles, using the same medallion pattern with a `record_type` column |
 | Re-ranking | cross-encoder over the top 20 fused hits once data grows |
 | Scale-out search | ANN index (LanceDB / FAISS) behind `IncidentSearch` at around 1M chunks |
-| Evaluation set | a list of real questions with expected incident numbers, to track retrieval recall and answer quality over time |
+| Evaluation set | search is measured by `incident-rag dataset baseline`. Still open: scoring the quality of answers |
 | Access control | SSO in front of the app. Filter by assignment group per user. |

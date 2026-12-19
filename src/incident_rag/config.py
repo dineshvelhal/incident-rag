@@ -6,11 +6,12 @@ Every setting can be overridden with an env var of the same name prefixed `INCID
 
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,16 @@ class Settings(BaseSettings):
     # ServiceNow exports dates in the exporting user's time zone, with no offset in the value.
     # Set this to that zone (IANA name, e.g. "Asia/Kolkata") so timestamps are stored correctly in UTC.
     source_timezone: str = "UTC"
+
+    # --- Knowledge base limits -------------------------------------------------------------------
+    # Incidents that break these rules never reach silver, so neither search nor statistics see them.
+    kb_opened_before: date | None = None  # only incidents opened before this date (UTC)
+    kb_closed_only: bool = False  # only Resolved and Closed incidents
+
+    # --- ServiceNow REST API -------------------------------------------------------------------
+    sn_instance_url: str = ""  # https://<instance>.service-now.com
+    sn_username: str = ""
+    sn_password: SecretStr = SecretStr("")
 
     # --- Embeddings & retrieval ----------------------------------------------------------------
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

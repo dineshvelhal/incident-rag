@@ -1,0 +1,712 @@
+# Problem catalogue for ORDER-PORTAL. Same structure as payments_core.yaml.
+
+ci: ORDER-PORTAL
+code: ord
+description: "Customer-facing web shop and order management portal. Microservices on Kubernetes (namespace order-portal), PostgreSQL database orderdb, Redis cache op-redis, search index, CDN, single sign-on through Corvane ID, carrier integration with Swiftlane."
+business_service: Online Ordering
+components: "op-web (storefront), op-cart, op-checkout, op-catalog, op-search, op-inventory, op-promo, op-notify (email), op-docs (PDF), op-tracking (carrier webhooks), api gateway"
+
+families:
+  # ---------------------------------------------------------------- frequent
+  - id: ord-redis-session
+    title: Sessions and baskets lost
+    count: 28
+    category: software
+    group: Platform Operations
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: business
+    symptoms:
+      - "customers are logged out in the middle of an order"
+      - "shopping basket is suddenly empty"
+      - "problem is worst at busy times of day"
+    signals:
+      - "op-redis memory usage at 100%"
+      - "op-cart: session not found for id"
+    causes:
+      - id: ord-redis-evict
+        cause: "op-redis holds both sessions and the product cache with the allkeys-lru policy, so Redis evicts live sessions when the product cache fills its memory."
+        evidence:
+          - "redis-cli INFO stats shows evicted_keys rising by thousands per minute"
+          - "product cache keys use 80% of memory and have no expiry"
+        distinguish: "evicted_keys is rising and Redis has not restarted. With an SSO problem users cannot log in at all, and baskets are kept."
+        leak: ["evict", "allkeys-lru", "maxmemory", "product cache"]
+        fixes:
+          - id: ord-redis-memory
+            from: 2026-07-01
+            until: 2026-09-14
+            outcome: workaround
+            steps:
+              - "Run redis-cli INFO memory and INFO stats on op-redis and confirm that evicted_keys is rising"
+              - "Raise maxmemory from 4 GB to 6 GB"
+              - "Delete only the product cache keys (prefix cat:) with SCAN and UNLINK, never FLUSHALL, which would log everyone out"
+            verify: "evicted_keys stops rising and the session-not-found rate returns to normal"
+          - id: ord-redis-split
+            from: 2026-09-15
+            outcome: permanent
+            steps:
+              - "Confirm that the affected environment still keeps sessions on op-redis"
+              - "Point op-cart and op-web to the dedicated instance op-redis-session, which uses the noeviction policy"
+              - "Set a 1 hour expiry on all product cache keys in op-redis"
+              - "Do not add more memory to op-redis: it only delays the next eviction"
+            verify: "evicted_keys is 0 on op-redis-session through a peak period"
+
+  - id: ord-checkout-timeout
+    title: Checkout timeouts
+    count: 26
+    category: software
+    group: Order Portal Support
+    levels: [[1, 1], [1, 2], [2, 1]]
+    peak: business
+    symptoms:
+      - "checkout page spins and then shows something went wrong"
+      - "customers cannot complete their order at the payment step"
+      - "browsing and basket work, only checkout is affected"
+    signals:
+      - "op-checkout HTTP 504 rate above 10%"
+      - "upstream request timeout calling payments API"
+    causes:
+      - id: ord-checkout-threads
+        clue: "The payments API dashboard shows normal response times, and checkout became slower step by step before it started to fail."
+        weight: 3
+        cause: "op-checkout uses one shared thread pool for all outbound calls, and slow calls to the loyalty service used up every thread."
+        evidence:
+          - "thread dump shows 200 of 200 threads waiting on loyalty-api"
+          - "the payments API answers in under 400 ms when called directly"
+        distinguish: "Calling the payments API directly is fast, and the thread dump shows threads waiting on the loyalty service."
+        leak: ["loyalty", "thread pool", "thread dump", "bulkhead"]
+        fixes:
+          - id: ord-checkout-bulkhead
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Call the payments API health endpoint directly from an op-checkout pod to rule it out"
+              - "Take a thread dump and count the threads waiting per destination"
+              - "Switch off the feature flag checkout.loyalty.enabled to restore checkout"
+              - "Set a 2 second timeout and a separate 20-thread pool for loyalty calls, then switch the flag back on"
+            verify: "The 504 rate is below 0.5% with the loyalty flag on"
+      - id: ord-checkout-netpol
+        clue: "Checkout stopped completely right after the release, and the payments API receives no calls at all from checkout."
+        weight: 2
+        cause: "A Kubernetes network policy change removed the egress rule from op-checkout to the payments API."
+        evidence:
+          - "curl from an op-checkout pod to the payments API never connects, but works from other namespaces"
+          - "the network policy op-egress was changed in the release of that day"
+        distinguish: "The payments API cannot be reached at all from op-checkout pods but works from elsewhere."
+        leak: ["network policy", "egress", "op-egress"]
+        fixes:
+          - id: ord-checkout-netpol-restore
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Run curl to the payments API from an op-checkout pod and from another namespace, and compare"
+              - "Run kubectl describe networkpolicy op-egress and look for the payments API rule"
+              - "Restore the egress rule from the previous Git revision and apply it"
+              - "Add a connectivity test for the payments API to the release pipeline"
+            verify: "curl from op-checkout connects and a test order completes"
+
+  - id: ord-pod-oom
+    title: Catalogue pods killed for memory
+    count: 24
+    category: software
+    group: Platform Operations
+    levels: [[2, 1], [2, 2], [2, 3]]
+    peak: business
+    symptoms:
+      - "product pages load slowly or show an error, refreshing sometimes helps"
+      - "product pages fail in short bursts"
+      - "pods restart repeatedly"
+    signals:
+      - "op-catalog CrashLoopBackOff in namespace order-portal"
+      - "op-catalog pod restarts above 5 in 10 minutes"
+    causes:
+      - id: ord-pod-oom-images
+        clue: "The pods run normally for a while, then memory use jumps just before each restart. There was no recent release."
+        weight: 3
+        cause: "op-catalog resizes product images in memory, and supplier uploads of very large images push pods over their 1 GiB limit."
+        evidence:
+          - "kubectl describe pod shows Last State Terminated, Reason OOMKilled, exit code 137"
+          - "memory jumps right after a request for an image larger than 40 megapixels"
+        distinguish: "Exit code 137 with reason OOMKilled. A pod that exits with code 1 at start-up has a configuration problem instead."
+        leak: ["OOMKilled", "137", "image resize", "megapixel", "memory limit"]
+        fixes:
+          - id: ord-pod-oom-limit
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Run kubectl describe pod on a restarting op-catalog pod and check the exit code and reason"
+              - "Raise the memory limit from 1 GiB to 2 GiB to stabilise the service"
+              - "Set catalog.image.maxPixels to 25000000 so that oversized uploads are rejected"
+              - "Give the supplier team the list of oversized images to replace"
+            verify: "No restarts for 2 hours and memory stays under 70% of the limit"
+      - id: ord-pod-config
+        clue: "Only pods from the newest release restart, within seconds of starting. Pods from the previous release keep running."
+        weight: 2
+        cause: "A release referenced the secret key SEARCH_API_TOKEN, which had not been created in production, so new pods exit at start-up."
+        evidence:
+          - "pod log ends with Missing required configuration SEARCH_API_TOKEN, exit code 1"
+          - "only pods from the new release fail, old pods still run"
+        distinguish: "Exit code 1 at start-up with a missing configuration message, on new pods only."
+        leak: ["SEARCH_API_TOKEN", "missing secret", "missing required configuration", "exit code 1"]
+        fixes:
+          - id: ord-pod-config-secret
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Read the log of the previous container with kubectl logs --previous"
+              - "Run kubectl rollout undo deployment/op-catalog to restore service"
+              - "Add SEARCH_API_TOKEN to the production secret through the vault pipeline"
+              - "Deploy the release again and watch the rollout"
+            verify: "All op-catalog pods are Ready on the new version with no restarts"
+
+  - id: ord-search-stale
+    title: Product search out of date
+    count: 22
+    category: software
+    group: Order Portal Support
+    levels: [[2, 2], [2, 3], [3, 2]]
+    peak: business
+    symptoms:
+      - "new products do not appear in search"
+      - "search shows old prices or discontinued products"
+      - "the product page itself is correct"
+    signals:
+      - "op-search index age above 6h"
+      - "catalog-events consumer lag above 100000"
+    causes:
+      - id: ord-search-readonly
+        clue: "The indexer is running, and every update it sends to the search cluster is refused."
+        weight: 3
+        cause: "The search cluster passed its disk flood-stage watermark and made the product index read-only, so updates were rejected."
+        evidence:
+          - "indexer log shows cluster_block_exception: index read-only / allow delete"
+          - "data node disk usage is 96%"
+        distinguish: "The indexer is running, but its writes are rejected with cluster_block_exception."
+        leak: ["read-only", "watermark", "cluster_block_exception", "disk usage"]
+        fixes:
+          - id: ord-search-unblock
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check disk usage on the search data nodes and the block setting on the product index"
+              - "Delete product index snapshots older than 14 days to get below 80% disk usage"
+              - "Clear index.blocks.read_only_allow_delete on the product index"
+              - "Start the indexer catch-up job and add a disk alert at 80%"
+            verify: "Index age is under 10 minutes and a newly added product is found in search"
+      - id: ord-search-consumer
+        clue: "The indexer pod is up but has written nothing to its log for hours. The search cluster reports healthy."
+        weight: 2
+        cause: "The indexer consumer stopped after an event with an unknown product type, and nothing restarts it."
+        evidence:
+          - "indexer log ends with UnknownProductTypeException and no further activity"
+          - "search cluster health is green with plenty of disk space"
+        distinguish: "The search cluster is healthy, but the indexer has written no log lines since an exception."
+        leak: ["UnknownProductType", "indexer stopped", "unknown product type"]
+        fixes:
+          - id: ord-search-skip
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check the time of the last line in the indexer log and the exception before it"
+              - "Set indexer.onUnknownType to SKIP_AND_LOG"
+              - "Restart the indexer deployment and watch the consumer lag fall"
+              - "Reindex the skipped products after the new type has been mapped"
+            verify: "Consumer lag is under 100 and index age is under 10 minutes"
+
+  # ---------------------------------------------------------------- medium
+  - id: ord-oversell
+    title: Products sold while out of stock
+    count: 14
+    category: software
+    group: Order Portal Support
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: business
+    symptoms:
+      - "customers order items that are out of stock"
+      - "warehouse cannot fulfil confirmed orders"
+      - "stock on the website is higher than in the warehouse"
+    signals:
+      - "op-inventory negative stock alert"
+    causes:
+      - id: ord-oversell-race
+        cause: "op-inventory checks stock and reserves it in two separate steps, so simultaneous orders for the last items are all accepted."
+        evidence:
+          - "several orders for the same item were confirmed within the same second"
+          - "the warehouse stock feed is up to date"
+        distinguish: "The stock feed is current, and the oversold orders were placed within a second of each other."
+        leak: ["race", "reserve", "atomic", "simultaneous", "2.14.0"]
+        fixes:
+          - id: ord-oversell-buffer
+            from: 2026-07-01
+            until: 2026-09-27
+            outcome: workaround
+            steps:
+              - "List the oversold orders from the negative stock report"
+              - "Agree with the warehouse which orders to backorder and which to cancel"
+              - "Set a safety buffer of 5 units on fast-selling items"
+            verify: "No new negative stock alerts for the affected items for 24 hours"
+          - id: ord-oversell-atomic
+            from: 2026-09-28
+            outcome: permanent
+            steps:
+              - "List the oversold orders from the negative stock report and agree backorders with the warehouse"
+              - "Confirm that this country still runs an op-inventory version older than 2.14.0"
+              - "Deploy op-inventory 2.14.0, which reserves stock in one atomic database update"
+              - "Remove the 5 unit safety buffer, because it hides stock that can be sold"
+              - "Run the parallel order test for a single-unit item"
+            verify: "The parallel order test accepts exactly one order and no negative stock alerts appear"
+
+  - id: ord-sso-loop
+    title: Single sign-on login loop
+    count: 13
+    category: software
+    group: Integration Support
+    levels: [[1, 1], [1, 2], [2, 1]]
+    peak: release
+    symptoms:
+      - "login page keeps reloading and never signs the user in"
+      - "users are sent back to the login page after entering a correct password"
+      - "users who were already signed in are not affected"
+    signals:
+      - "op-web: invalid_token: signature verification failed"
+      - "login success rate below 30%"
+    causes:
+      - id: ord-sso-keys
+        cause: "Corvane ID rotated its token signing key, but op-web caches the key set for 24 hours and rejects tokens signed with the new key."
+        evidence:
+          - "the key id in new tokens is missing from the op-web key cache"
+          - "Corvane ID's published key set contains the new key"
+        distinguish: "Signature verification fails, and the token's key id is missing from the cached key set."
+        leak: ["signing key", "key set", "JWKS", "rotated", "key id"]
+        fixes:
+          - id: ord-sso-refresh
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Decode the header of a new token and note its key id"
+              - "Compare it with the key set cached by op-web"
+              - "Restart the op-web deployment with a rolling restart to reload the key set"
+              - "Set auth.jwks.refreshOnUnknownKid to true so that new keys are fetched automatically"
+            verify: "Login success rate returns above 98% and a fresh browser session can sign in"
+
+  - id: ord-slow-query
+    title: Slow order history after a database change
+    count: 12
+    category: database
+    group: Database Operations
+    levels: [[2, 1], [2, 2], [2, 3]]
+    peak: release
+    symptoms:
+      - "order history page takes more than 30 seconds"
+      - "customer service cannot look up orders by customer"
+      - "placing new orders still works"
+    signals:
+      - "orderdb CPU above 95%"
+      - "canceling statement due to statement timeout"
+    causes:
+      - id: ord-slow-index
+        cause: "A schema migration rebuilt the orders table without the index on customer_id, so each lookup scans the whole table."
+        evidence:
+          - "EXPLAIN shows a sequential scan on orders, filtered by customer_id"
+          - "index idx_orders_customer_id exists in staging but not in production"
+        distinguish: "EXPLAIN shows a sequential scan on orders, and the index is missing in production."
+        leak: ["index", "sequential scan", "idx_orders_customer_id", "EXPLAIN"]
+        fixes:
+          - id: ord-slow-index-create
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Run EXPLAIN on the order history query and check for a sequential scan"
+              - "Compare the indexes on the orders table between staging and production"
+              - "Run CREATE INDEX CONCURRENTLY idx_orders_customer_id ON orders (customer_id), which does not block writes"
+              - "Add an index comparison step to the migration checklist"
+            verify: "Order history loads in under 1 second and orderdb CPU is below 40%"
+
+  - id: ord-email-delay
+    title: Order confirmation emails delayed
+    count: 12
+    category: software
+    group: Order Portal Support
+    levels: [[2, 2], [2, 3], [3, 2]]
+    peak: business
+    symptoms:
+      - "customers do not receive order confirmation emails"
+      - "emails arrive hours late"
+      - "the orders themselves are correct in the portal"
+    signals:
+      - "op-notify queue depth above 20000"
+      - "SMTP 421 4.7.0 Too many messages, try again later"
+    causes:
+      - id: ord-email-throttle
+        cause: "Marketing sent a campaign through the same mail relay account, which used up the hourly sending limit shared with order emails."
+        evidence:
+          - "the relay report shows 180000 campaign messages in the same hour"
+          - "op-notify is healthy and is retrying"
+        distinguish: "The relay answers SMTP 421, and its report shows another sender using the same account."
+        leak: ["campaign", "marketing", "sending limit", "relay account"]
+        fixes:
+          - id: ord-email-separate
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check the op-notify log for SMTP 421 responses"
+              - "Look up who else sent through the relay account in that hour"
+              - "Ask marketing to pause the campaign until the order emails have drained"
+              - "Move op-notify to its own relay account, orders-transactional"
+            verify: "Queue depth falls below 100 and a test order email arrives within 2 minutes"
+
+  - id: ord-cdn-stale
+    title: Broken pages after a release
+    count: 11
+    category: software
+    group: Platform Operations
+    levels: [[1, 2], [2, 1], [2, 2]]
+    peak: release
+    symptoms:
+      - "website shows without styling or with dead buttons"
+      - "some customers see the problem and others do not"
+      - "a private browser window sometimes helps"
+    signals:
+      - "ChunkLoadError: Loading chunk failed"
+      - "404 rate on /static above 5%"
+    causes:
+      - id: ord-cdn-html
+        cause: "The CDN cached the old index.html for 4 hours, and it points to script files that the release had deleted."
+        evidence:
+          - "the index.html from the CDN has an Age header above 3600 and an old build number"
+          - "the origin server returns the new build number"
+        distinguish: "The CDN and the origin return different build numbers for index.html."
+        leak: ["CDN cache", "purge", "Cache-Control", "old index.html"]
+        fixes:
+          - id: ord-cdn-purge
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Compare the build number in index.html from the CDN and from the origin"
+              - "Purge only /index.html on the CDN"
+              - "Set Cache-Control to no-cache for index.html"
+              - "Keep the script files of the previous two releases on the origin"
+            verify: "The CDN returns the current build number and the 404 rate on /static is below 0.1%"
+
+  - id: ord-coupon
+    title: Discount codes rejected
+    count: 11
+    category: software
+    group: Order Portal Support
+    levels: [[2, 2], [2, 3], [3, 2]]
+    peak: release
+    symptoms:
+      - "valid discount code is rejected as expired"
+      - "promotion announced for today does not work at checkout"
+      - "the code starts to work later in the day"
+    signals:
+      - "op-promo: PROMO_NOT_ACTIVE"
+    causes:
+      - id: ord-coupon-zone
+        cause: "Promotion start times are entered in local time, but op-promo reads them as US Pacific time, so promotions start 8 to 10 hours late."
+        evidence:
+          - "the promotion record has the correct date but the zone America/Los_Angeles"
+          - "the service log shows activation several hours after the planned start"
+        distinguish: "The promotion exists and is correct apart from its time zone."
+        leak: ["time zone", "timezone", "Los_Angeles", "Pacific"]
+        fixes:
+          - id: ord-coupon-zone-fix
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Open the promotion in the admin screen and check its start time and zone"
+              - "Set the promotion to the country's own time zone and save it"
+              - "Clear the op-promo rule cache with the admin action Reload Promotions"
+              - "Change the default zone in the promotion template"
+            verify: "The code is accepted at checkout and the discount is correct"
+
+  # ---------------------------------------------------------------- rare
+  - id: ord-ingress-cert
+    title: Website certificate expiry
+    count: 5
+    category: network
+    group: Platform Operations
+    levels: [[1, 1]]
+    peak: anytime
+    symptoms:
+      - "browser warns that the site is not secure"
+      - "nobody can open the shop, in any browser"
+    signals:
+      - "NET::ERR_CERT_DATE_INVALID on the shop website"
+    causes:
+      - id: ord-ingress-renewal
+        cause: "Automatic renewal failed because the DNS API token used by cert-manager had been revoked, so the ingress certificate expired."
+        evidence:
+          - "the cert-manager log shows DNS01 challenge failed: 403 from the DNS provider"
+          - "the certificate resource order-portal-tls is not Ready"
+        distinguish: "The public website certificate is the one that expired, and cert-manager logs a failed challenge."
+        leak: ["cert-manager", "DNS01", "API token", "renewal failed"]
+        fixes:
+          - id: ord-ingress-token
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Run kubectl describe certificate order-portal-tls and read the failure reason"
+              - "Create a new DNS API token with rights on the shop zone only, and update the cert-manager secret"
+              - "Trigger renewal with cmctl renew order-portal-tls"
+              - "Add an alert for certificates with less than 21 days left"
+            verify: "The browser shows a valid certificate with a new expiry date"
+
+  - id: ord-hpa
+    title: Storefront does not scale under load
+    count: 5
+    category: software
+    group: Platform Operations
+    levels: [[1, 2], [2, 1]]
+    peak: business
+    symptoms:
+      - "website slow for everyone during a sale"
+      - "number of servers does not increase although traffic has tripled"
+    signals:
+      - "op-web CPU above 95% with replicas at 4"
+    causes:
+      - id: ord-hpa-metrics
+        cause: "The metrics-server was down after a cluster upgrade, so the autoscaler had no CPU data and kept the replica count unchanged."
+        evidence:
+          - "kubectl get hpa shows targets as <unknown>/70%"
+          - "the metrics-server pod fails with a kubelet certificate error"
+        distinguish: "The autoscaler target shows <unknown>. If it shows a number, it has reached its maximum replicas instead."
+        leak: ["metrics-server", "<unknown>", "cluster upgrade", "autoscaler"]
+        fixes:
+          - id: ord-hpa-restore
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Scale op-web by hand with kubectl scale deployment/op-web --replicas=12"
+              - "Run kubectl get hpa and check whether the target shows <unknown>"
+              - "Upgrade metrics-server to the version that matches the cluster and restart it"
+              - "Add a metrics-server check to the cluster upgrade runbook"
+            verify: "kubectl get hpa shows a percentage and replicas change with load"
+
+  - id: ord-carrier-webhook
+    title: Delivery tracking not updating
+    count: 5
+    category: software
+    group: Integration Support
+    levels: [[2, 2], [2, 3], [3, 2]]
+    peak: anytime
+    symptoms:
+      - "orders stay on Shipped although the parcel was delivered"
+      - "tracking page shows no movement for days"
+    signals:
+      - "op-tracking returned HTTP 401 to Swiftlane webhook"
+    causes:
+      - id: ord-carrier-secret
+        cause: "The webhook signing secret was changed in the Swiftlane portal but not in op-tracking, so every update was rejected."
+        evidence:
+          - "op-tracking logs webhook signature mismatch for every Swiftlane call"
+          - "the Swiftlane portal shows that the secret was regenerated on the day the updates stopped"
+        distinguish: "Every webhook is rejected with a signature mismatch, starting on the day the secret changed."
+        leak: ["signature", "signing secret", "regenerated"]
+        fixes:
+          - id: ord-carrier-sync
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Find the first HTTP 401 in the op-tracking log and compare it with the secret change date in the Swiftlane portal"
+              - "Store the new secret in the vault and restart op-tracking"
+              - "Use Replay Failed Events in the Swiftlane portal for the affected dates"
+              - "Record the owner of the secret in the integration register"
+            verify: "Webhooks return 200 and the replayed orders show Delivered"
+
+  - id: ord-gateway-429
+    title: API gateway rejects partner orders
+    count: 4
+    category: network
+    group: Integration Support
+    levels: [[2, 1], [2, 2]]
+    peak: business
+    symptoms:
+      - "a partner cannot submit orders through the API"
+      - "other partners and the website are fine"
+    signals:
+      - "HTTP 429 Too Many Requests from the API gateway"
+    causes:
+      - id: ord-gateway-polling
+        cause: "The partner's new software version asks for order status every second per order and uses up its own request quota."
+        evidence:
+          - "gateway analytics show 94% of that partner's calls are GET /orders/{id}/status"
+          - "the increase matches the date of the partner's upgrade"
+        distinguish: "One API key is over its quota, and nearly all its calls are status requests."
+        leak: ["polling", "quota", "status requests"]
+        fixes:
+          - id: ord-gateway-quota
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Group gateway traffic by API key and path to find the source"
+              - "Raise the partner's quota from 600 to 1200 requests per minute for 7 days"
+              - "Ask the partner to use the order status webhook instead of polling"
+              - "Return the quota to 600 after the partner confirms the change"
+            verify: "The partner's 429 rate is zero at the normal quota"
+
+  - id: ord-address
+    title: Delivery addresses rejected
+    sites: [Netherlands, Sweden]
+    count: 4
+    category: software
+    group: Order Portal Support
+    levels: [[2, 2], [2, 3]]
+    peak: release
+    symptoms:
+      - "customers in one country cannot save their delivery address"
+      - "the form says the postcode is invalid although it is correct"
+    signals:
+      - "ADDRESS_VALIDATION_FAILED field=postcode"
+    causes:
+      - id: ord-address-regex
+        cause: "A release tightened the postcode pattern and no longer accepts the space in Dutch and Swedish postcodes."
+        evidence:
+          - "all rejected addresses are from the Netherlands or Sweden"
+          - "the same postcode without a space is accepted"
+        distinguish: "The postcode is accepted when the space is removed."
+        leak: ["regex", "pattern", "without a space"]
+        fixes:
+          - id: ord-address-pattern
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Test a rejected postcode with and without the space"
+              - "Tell customer service to enter the postcode without a space for now"
+              - "Restore the previous value of address.postcode.pattern for the country"
+              - "Add sample postcodes for every delivery country to the release tests"
+            verify: "Dutch and Swedish postcodes with a space are accepted"
+
+  - id: ord-invoice-pdf
+    title: Invoice download fails
+    count: 4
+    category: software
+    group: Order Portal Support
+    levels: [[2, 3], [3, 2], [3, 3]]
+    peak: month_end
+    symptoms:
+      - "invoice PDF cannot be downloaded or is empty"
+      - "only large orders are affected"
+    signals:
+      - "op-docs: PDF render timeout after 15s"
+    causes:
+      - id: ord-invoice-images
+        cause: "The invoice template loads a full-size product picture for each line, so orders with more than about 80 lines pass the 15 second render limit."
+        evidence:
+          - "all failing invoices have more than 80 lines"
+          - "the render trace shows 12 of the 15 seconds spent loading pictures"
+        distinguish: "Invoices fail only above about 80 order lines."
+        leak: ["product picture", "thumbnail", "template", "80 lines"]
+        fixes:
+          - id: ord-invoice-thumbs
+            from: 2026-07-01
+            outcome: permanent
+            steps:
+              - "Check the number of lines on the failing orders"
+              - "Set invoice.images to THUMBNAIL in the op-docs template settings"
+              - "Generate the failed invoices again from the admin screen"
+              - "Raise the render limit to 30 seconds for orders with more than 200 lines"
+            verify: "A 150-line invoice downloads in under 5 seconds"
+
+  # ---------------------------------------------------------------- unseen: test tickets only
+  - id: ord-language
+    title: Wrong language on the website
+    sites: [Belgium]
+    count: 0
+    category: software
+    group: Order Portal Support
+    levels: [[2, 3], [3, 2]]
+    peak: business
+    symptoms:
+      - "customers in Belgium see the shop in Polish"
+      - "changing the language works but is forgotten on the next page"
+    signals: ["op-web: locale fallback used for nl-BE"]
+    causes:
+      - id: ord-language-map
+        cause: "The locale mapping for Belgium points to the wrong entry."
+        evidence: ["locale map has nl-BE set to pl"]
+        distinguish: "Only one country is affected."
+        leak: ["locale map"]
+        fixes: []
+
+  - id: ord-screen-reader
+    title: Checkout unusable with a screen reader
+    count: 0
+    category: inquiry
+    group: Order Portal Support
+    levels: [[3, 2], [2, 3]]
+    peak: business
+    symptoms:
+      - "customer using a screen reader cannot select a delivery date"
+      - "the calendar is not announced and cannot be reached with the keyboard"
+    signals: ["accessibility complaint received by customer service"]
+    causes:
+      - id: ord-screen-reader-widget
+        cause: "The new calendar component has no keyboard or screen reader support."
+        evidence: ["calendar component has no ARIA roles"]
+        distinguish: "Only keyboard and screen reader users are affected."
+        leak: ["ARIA", "new calendar component"]
+        fixes: []
+
+  - id: ord-gift-card
+    title: Gift card balance wrong after a partial return
+    count: 0
+    category: software
+    group: Order Portal Support
+    levels: [[2, 2], [3, 2]]
+    peak: business
+    symptoms:
+      - "gift card balance is not restored after returning part of an order"
+      - "full returns restore the balance correctly"
+    signals: ["gift card ledger and order totals differ"]
+    causes:
+      - id: ord-gift-card-partial
+        cause: "Partial returns are always credited to the card payment, never to the gift card."
+        evidence: ["partial return handler ignores gift card tenders"]
+        distinguish: "Only partial returns are affected."
+        leak: ["return handler", "tender"]
+        fixes: []
+
+  - id: ord-export-csv
+    title: Order export opens with broken characters
+    count: 0
+    category: inquiry
+    group: Order Portal Support
+    levels: [[3, 3], [3, 2]]
+    peak: month_end
+    symptoms:
+      - "the order export shows strange characters in customer names when opened in a spreadsheet"
+      - "names look correct in the portal itself"
+    signals: ["accented letters replaced by two symbols in the exported file"]
+    causes:
+      - id: ord-export-csv-bom
+        cause: "The export is UTF-8 without a byte order mark, and the spreadsheet opens it with a different encoding."
+        evidence: ["the file has no byte order mark"]
+        distinguish: "Names are correct in the portal and wrong only in the spreadsheet."
+        leak: ["UTF-8", "encoding", "byte order mark"]
+        fixes: []
+
+ambiguous:
+  - id: ord-amb-checkout
+    symptom: "Customers cannot finish checkout. The page spins and then shows an error. No other detail yet, and nobody has checked whether the payments API is reachable."
+    causes: [ord-checkout-threads, ord-checkout-netpol]
+    check: "Call the payments API from an op-checkout pod. If it never connects, check the egress network policy. If it answers quickly, take a thread dump and look for threads waiting on the loyalty service."
+    category: software
+    levels: [[1, 1], [1, 2]]
+  - id: ord-amb-restarts
+    symptom: "Product pages fail on and off and the op-catalog pods keep restarting. Exit code not checked yet."
+    causes: [ord-pod-oom-images, ord-pod-config]
+    check: "Run kubectl describe pod. Exit code 137 with OOMKilled means memory. Exit code 1 at start-up, on new pods only, means missing configuration."
+    category: software
+    levels: [[2, 1], [2, 2]]
+  - id: ord-amb-search
+    symptom: "Products added this morning cannot be found in search, but their product pages open. No log or cluster status available yet."
+    causes: [ord-search-readonly, ord-search-consumer]
+    check: "Look at the indexer log. Repeated cluster_block_exception means the index is read-only because of disk space. No lines at all since an exception means the indexer stopped."
+    category: software
+    levels: [[2, 2], [2, 3]]
+  - id: ord-amb-login
+    symptom: "Customers complain that they get thrown out or cannot stay signed in. It is unclear whether they can log in again or whether their basket is kept."
+    causes: [ord-redis-evict, ord-sso-keys]
+    check: "Ask whether a new login works. If login loops and the log shows signature failures, check the SSO key set. If login works but sessions and baskets disappear, check evicted_keys on Redis."
+    category: software
+    levels: [[1, 2], [2, 1]]

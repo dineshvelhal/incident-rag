@@ -24,6 +24,7 @@ class IngestResult:
     inserted: int
     updated: int
     version: int | None
+    excluded: int = 0  # incidents kept out by the knowledge base limits
 
 
 def read_bronze(settings: Settings) -> pa.Table | None:
@@ -44,6 +45,21 @@ def latest_per_incident(bronze: pa.Table) -> pa.Table:
     return pa.Table.from_pandas(df[SILVER_SCHEMA.names], schema=SILVER_SCHEMA, preserve_index=False)
 
 
+def apply_kb_limits(source: pa.Table, settings: Settings) -> pa.Table:
+    """Drop incidents that must not become part of the knowledge base.
+
+    This runs on every path into silver (API pull, CSV upload, replay of old bronze files). An
+    incident without an open date is dropped when a date limit is set, because it can't be checked.
+    """
+    df = source.select(["opened_at", "state"]).to_pandas()
+    keep = pd.Series(True, index=df.index)
+    if settings.kb_opened_before:
+        keep &= df["opened_at"] < pd.Timestamp(settings.kb_opened_before, tz="UTC")
+    if settings.kb_closed_only:
+        keep &= df["state"].isin(["Resolved", "Closed"])
+    return source.filter(pa.array(keep))
+
+
 def ingest(settings: Settings) -> IngestResult:
     """Merge every bronze file into the silver table.
 
@@ -56,13 +72,15 @@ def ingest(settings: Settings) -> IngestResult:
         return IngestResult(0, 0, 0, 0, current_version(settings))
 
     n_files = len(set(bronze.column("source_file").to_pylist()))
-    source = latest_per_incident(bronze)
+    everything = latest_per_incident(bronze)
+    source = apply_kb_limits(everything, settings)
+    excluded = everything.num_rows - source.num_rows
     path = str(settings.silver_path)
     settings.silver_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not DeltaTable.is_deltatable(path):
         write_deltalake(path, source, mode="error", name="incidents", description="ServiceNow incidents (silver)")
-        return IngestResult(n_files, source.num_rows, source.num_rows, 0, DeltaTable(path).version())
+        return IngestResult(n_files, source.num_rows, source.num_rows, 0, DeltaTable(path).version(), excluded)
 
     dt = DeltaTable(path)
     metrics = (
@@ -77,6 +95,7 @@ def ingest(settings: Settings) -> IngestResult:
         inserted=int(metrics.get("num_target_rows_inserted", 0)),
         updated=int(metrics.get("num_target_rows_updated", 0)),
         version=DeltaTable(path).version(),
+        excluded=excluded,
     )
 
 

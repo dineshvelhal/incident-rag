@@ -30,6 +30,9 @@ search, tests) works without a key.
 | `INCIDENT_RAG_DATA_DIR` | `./data` | root of landing / raw / delta |
 | `INCIDENT_RAG_COLUMN_MAP_PATH` | `./config/column_map.yaml` | CSV header aliases |
 | `INCIDENT_RAG_SOURCE_TIMEZONE` | `UTC` | zone of exported dates |
+| `INCIDENT_RAG_KB_OPENED_BEFORE` | — | keep incidents opened on or after this date out of the knowledge base |
+| `INCIDENT_RAG_KB_CLOSED_ONLY` | `false` | accept only Resolved and Closed incidents |
+| `INCIDENT_RAG_SN_INSTANCE_URL`, `_SN_USERNAME`, `_SN_PASSWORD` | — | ServiceNow REST API, for `incident-rag dataset` only |
 | `INCIDENT_RAG_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | embedding model |
 | `INCIDENT_RAG_CHUNK_SIZE` / `_CHUNK_OVERLAP` | `1000` / `150` | splitter |
 | `INCIDENT_RAG_DEFAULT_K`, `_CANDIDATE_POOL`, `_RRF_K` | `5`, `50`, `60` | retrieval |
@@ -44,6 +47,7 @@ incident-rag all [--full] [--keep] all three
 incident-rag search QUERY [-k N] [--ci X] [--priority P1] [--state S]
 incident-rag ask QUESTION          one-shot agent call
 incident-rag history [--limit N]   Delta commits of both tables
+incident-rag dataset COMMAND       test dataset and ServiceNow load, see 09-incident-dataset.md
 ```
 
 Run the UI with `streamlit run app/streamlit_app.py`.
@@ -68,6 +72,9 @@ pytest
 | `tests/test_convert.py` | field-name and label headers, BOM, multi-line text, time-zone conversion, priority/state/level normalisation, missing required column |
 | `tests/test_lake.py` | ingest idempotency, newer-wins / older-ignored MERGE, incremental indexing, re-embed on model change |
 | `tests/test_retrieval_and_tools.py` | hybrid ranking, every filter, similar-incident search, LangChain retriever wrapper, all four tools, tools before any data exists |
+| `tests/test_synth.py` | dataset catalogue, schedule, writer with a fake Claude client, validation, baseline |
+| `tests/test_servicenow.py` | REST client, load, date repair, duplicates after a timeout, read-back, pull, unload, all against an in-memory instance |
+| `tests/test_kb_guard.py` | test tickets stay out of silver and gold |
 | `tests/test_agent_config.py` | the Claude request payload (no temperature, effort, adaptive thinking, fallbacks), graph builds |
 
 The suite is offline and needs no API key:

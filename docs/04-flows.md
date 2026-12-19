@@ -32,6 +32,7 @@ Notes:
 
 - Ingest re-reads **all** bronze files each time. That is cheap at this scale and makes silver fully rebuildable from bronze.
 - A MERGE that changes nothing creates no new Delta version.
+- `incident-rag dataset pull` fills the same landing folder from the ServiceNow REST API. The rest of the flow is the same. See [09 Incident dataset](09-incident-dataset.md).
 
 ## 4.2 Incremental indexing
 

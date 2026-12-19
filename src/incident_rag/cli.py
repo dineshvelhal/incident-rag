@@ -7,6 +7,7 @@
     search    run a hybrid search from the terminal (no LLM)
     ask       ask the agent one question (needs ANTHROPIC_API_KEY)
     history   Delta commit history of both tables
+    dataset   build the test dataset and load it into ServiceNow
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import logging
 import sys
 
 from incident_rag.config import get_settings
+from incident_rag.dataset_cli import add_parser as add_dataset_parser
+from incident_rag.servicenow.client import ServiceNowError
 
 
 def _embedder():
@@ -44,6 +47,8 @@ def cmd_ingest(args) -> None:
 
     r = ingest(get_settings())
     print(f"{r.source_rows} incidents from {r.files} bronze file(s): {r.inserted} inserted, {r.updated} updated -> silver v{r.version}")
+    if r.excluded:
+        print(f"  kept out by knowledge base limits: {r.excluded}")
 
 
 def cmd_index(args) -> None:
@@ -123,10 +128,12 @@ def main(argv: list[str] | None = None) -> None:
     h.add_argument("--limit", type=int, default=20)
     h.set_defaults(func=cmd_history)
 
+    add_dataset_parser(sub)
+
     args = p.parse_args(argv)
     try:
         args.func(args)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ServiceNowError) as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)
 

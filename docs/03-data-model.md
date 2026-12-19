@@ -42,6 +42,9 @@ All bronze columns, plus:
 | `record_ts` | timestamp | `coalesce(sys_updated_on, exported_at)`, the version of this row |
 | `ingested_at` | timestamp | when this row was last written by `ingest` |
 
+**Limits:** with `INCIDENT_RAG_KB_OPENED_BEFORE` or `INCIDENT_RAG_KB_CLOSED_ONLY` set, `ingest` keeps incidents that break
+them out of silver, and so out of gold. Both are off by default.
+
 **Key:** `incident_id` (unique). **Not partitioned**: see [ADR-011](05-design-decisions.md#adr-011-no-partitioning).
 
 ## Gold — `data/delta/incident_chunks` (`GOLD_SCHEMA`)
