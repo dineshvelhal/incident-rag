@@ -3,6 +3,7 @@
 from langchain_core.messages import HumanMessage
 
 from incident_rag.agent.graph import FALLBACK_BETA, build_agent, build_llm
+from incident_rag.config import PROJECT_ROOT, Settings
 
 
 def test_request_payload(settings, monkeypatch):
@@ -28,3 +29,10 @@ def test_agent_graph_builds(settings, embedder, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-used")
     bundle = build_agent(settings, embedder=embedder)
     assert {"model", "tools"} <= set(bundle.agent.get_graph().nodes)
+
+
+def test_relative_folders_do_not_depend_on_where_the_app_is_started(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = Settings(data_dir="./data/x", column_map_path="config/column_map.yaml")
+    assert s.data_dir == PROJECT_ROOT / "data" / "x" and s.column_map_path.exists()
+    assert Settings(data_dir=tmp_path).data_dir == tmp_path.resolve()

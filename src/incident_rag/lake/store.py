@@ -168,6 +168,11 @@ def _filters_sql(ci, priority, state, category, assignment_group, date_from, dat
     return where, params
 
 
+def row_count(path: str) -> int:
+    """Rows in a Delta table, from its metadata. 0 if the table does not exist."""
+    return DeltaTable(path).count() if DeltaTable.is_deltatable(path) else 0
+
+
 def table_history(path: str, limit: int = 20) -> list[dict[str, Any]]:
     """Delta commit log, newest first: version, timestamp, operation and its metrics."""
     if not DeltaTable.is_deltatable(path):

@@ -100,7 +100,7 @@ message with no tool calls.
 ```mermaid
 sequenceDiagram
     actor U as User
-    participant UI as Streamlit sidebar
+    participant UI as Load data page
     participant P as run_pipeline
     participant Q as Store / Search caches
 
@@ -126,4 +126,5 @@ flowchart LR
 
 - Each browser session gets its own `thread_id`. **New conversation** starts a fresh one.
 - The full history is replayed to Claude each turn, unedited. This is required because Opus 5.5 checks that replayed thinking blocks belong to an unmodified conversation (see [06](06-agent-and-tools.md#claude-model-settings)).
+- Opening another page while an answer is being written stops it. The conversation is kept, and the next question continues from the checkpoint before the stopped one, so the agent never sees a tool call without its result.
 - Memory lives in process memory and is lost on restart. [08 Roadmap](08-operations.md#roadmap) covers persistent checkpointers.

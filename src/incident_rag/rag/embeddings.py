@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from functools import lru_cache
 
 import numpy as np
@@ -24,14 +25,16 @@ class LocalEmbeddings(Embeddings):
         self.model_name = model_name
         self.batch_size = batch_size
         self._model = None
+        self._lock = threading.Lock()
 
     @property
     def model(self):
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer  # heavy import, done lazily
+        with self._lock:  # the agent may run several searches at once; load the model only once
+            if self._model is None:
+                from sentence_transformers import SentenceTransformer  # heavy import, done lazily
 
-            self._model = SentenceTransformer(self.model_name, device="cpu")
-        return self._model
+                self._model = SentenceTransformer(self.model_name, device="cpu")
+            return self._model
 
     def _encode(self, texts: list[str]) -> np.ndarray:
         return self.model.encode(

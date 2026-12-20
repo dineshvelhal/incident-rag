@@ -1,5 +1,5 @@
 # Streamlit configuration: https://docs.streamlit.io/develop/api-reference/configuration/config.toml
-# Baseline theme: vivid blue accent, tinted controls, dark navy sidebar. Change the colours and fonts
+# Theme: teal accent, tinted controls, dark teal sidebar. Change the colours and fonts
 # below to brand a new project.
 
 [server]
@@ -34,51 +34,71 @@ baseRadius = "medium"
 buttonRadius = "medium"
 showWidgetBorder = true
 showSidebarBorder = false
-# Chart palette taken from the logo: blue, orange, violet, pink, then supporting colours.
-chartCategoricalColors = ["#2F6BFF", "#F97316", "#A855F7", "#EC4899", "#14B8A6", "#EAB308", "#22C55E", "#64748B"]
+# Chart palette: teal and orange, as in the logo, then supporting colours.
+chartCategoricalColors = ["#0D9488", "#F97316", "#7C3AED", "#DB2777", "#EAB308", "#0284C7", "#65A30D", "#64748B"]
 
 # ---------------------------------------------------------------- light mode
-# Vivid blue accent on a crisp white page. Controls (inputs, selects, code, expanders) use the
-# secondaryBackgroundColor, a clear blue tint, so they stand out from the page instead of blending in.
+# Teal accent on a crisp white page. Controls (inputs, selects, code, expanders) use the
+# secondaryBackgroundColor, a clear teal tint, so they stand out from the page instead of blending in.
 [theme.light]
-primaryColor = "#2F6BFF"
+primaryColor = "#0F766E"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#EAF0FF"
-textColor = "#1A2238"
-linkColor = "#2F6BFF"
-borderColor = "#C9D5F2"
-dataframeHeaderBackgroundColor = "#DCE6FF"
-dataframeHeaderTextColor = "#1A2238"
-codeBackgroundColor = "#EEF2FC"
+secondaryBackgroundColor = "#E3F4F1"
+textColor = "#14272B"
+linkColor = "#0F766E"
+borderColor = "#BFDDD8"
+dataframeHeaderBackgroundColor = "#CFEBE6"
+dataframeHeaderTextColor = "#14272B"
+codeBackgroundColor = "#EDF7F5"
+codeTextColor = "#115E59"
+# Streamlit's built-in "blue" (header lines, info boxes), in the accent colour
+blueColor = "#0D9488"
+blueBackgroundColor = "#E3F4F1"
+blueTextColor = "#115E59"
 
-# Dark navy sidebar in light mode too; text and widget colours are set for the dark background.
+# Dark teal sidebar in light mode too; text and widget colours are set for the dark background.
 [theme.light.sidebar]
-backgroundColor = "#0F1B3D"
-secondaryBackgroundColor = "#1C2A55"
-textColor = "#E4EAFF"
-primaryColor = "#5B8CFF"
-borderColor = "#2D3E73"
-linkColor = "#8FB0FF"
-codeBackgroundColor = "#1C2A55"
+backgroundColor = "#0B2B2E"
+secondaryBackgroundColor = "#164045"
+textColor = "#E0F2F0"
+primaryColor = "#0F857B"
+borderColor = "#25565B"
+linkColor = "#5EEAD4"
+codeBackgroundColor = "#164045"
+codeTextColor = "#A7E3DB"
+# Status colours, extra bright because the sidebar status is a caption and Streamlit fades captions
+greenTextColor = "#A7F3C0"
+orangeTextColor = "#FFD3A3"
+redTextColor = "#FFC9C9"
 
 # ---------------------------------------------------------------- dark mode
 [theme.dark]
-primaryColor = "#4F86FF"
-backgroundColor = "#0B1124"
-secondaryBackgroundColor = "#1A2546"
-textColor = "#E6ECFF"
-linkColor = "#7FA6FF"
-borderColor = "#2C3A66"
-dataframeHeaderBackgroundColor = "#1F2C55"
-dataframeHeaderTextColor = "#E6ECFF"
-codeBackgroundColor = "#141D3A"
+primaryColor = "#0F857B"
+backgroundColor = "#08191B"
+secondaryBackgroundColor = "#143236"
+textColor = "#E0F2F0"
+linkColor = "#5EEAD4"
+borderColor = "#25494D"
+dataframeHeaderBackgroundColor = "#1A3F43"
+dataframeHeaderTextColor = "#E0F2F0"
+codeBackgroundColor = "#102A2D"
+codeTextColor = "#A7E3DB"
+# Streamlit's built-in "blue" (header lines, info boxes), in the accent colour
+blueColor = "#14B8A6"
+blueBackgroundColor = "#12383A"
+blueTextColor = "#7DEBDD"
 
-# A lighter navy than the dark-mode page so the sidebar still reads as a separate panel.
+# A lighter teal than the dark-mode page so the sidebar still reads as a separate panel.
 [theme.dark.sidebar]
-backgroundColor = "#131D3D"
-secondaryBackgroundColor = "#1F2B55"
-textColor = "#E4EAFF"
-primaryColor = "#5B8CFF"
-borderColor = "#24315A"
-linkColor = "#8FB0FF"
-codeBackgroundColor = "#16203F"
+backgroundColor = "#0D2629"
+secondaryBackgroundColor = "#183C40"
+textColor = "#E0F2F0"
+primaryColor = "#0F857B"
+borderColor = "#204448"
+linkColor = "#5EEAD4"
+codeBackgroundColor = "#143236"
+codeTextColor = "#A7E3DB"
+# Status colours, extra bright because the sidebar status is a caption and Streamlit fades captions
+greenTextColor = "#A7F3C0"
+orangeTextColor = "#FFD3A3"
+redTextColor = "#FFC9C9"

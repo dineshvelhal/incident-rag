@@ -42,7 +42,7 @@ flowchart TB
     end
     subgraph Interfaces
         cli[cli.py<br/>incident-rag]
-        st[app/streamlit_app.py]
+        st[app/<br/>Streamlit pages]
         pipe[pipeline.py<br/>run_pipeline]
     end
 
@@ -127,7 +127,7 @@ Schemas are in [03 Data model](03-data-model.md).
 | Chunking | `langchain-text-splitters` | Standard recursive splitter. |
 | LLM | Claude `claude-opus-5-5` via `langchain-anthropic` | Strong tool use and grounded summarisation. |
 | Agent runtime | LangChain 1.x `create_agent` (built on LangGraph) | Tool-calling loop, streaming and checkpointed memory out of the box. |
-| UI | Streamlit | Chat UI, file upload and live streaming in a single Python file. |
+| UI | Streamlit | Multi-page app: chat with live streaming, file upload, table history, settings. |
 | Config | `pydantic-settings` + `.env` | Typed settings with environment overrides. |
 
 ## Runtime view
@@ -142,7 +142,13 @@ Everything runs in **one Python process**: the Streamlit server, or one CLI invo
 
 ```
 parquet_delta_lake_rag/
-├─ app/streamlit_app.py          Streamlit chat UI
+├─ app/
+│  ├─ streamlit_app.py           Entry point: page setup, sidebar, runs the selected page
+│  ├─ app_pages/menu.py          The only place pages are registered
+│  ├─ app_pages/<section>/       One script per page: home, assistant, data, settings
+│  ├─ lib/                       backend, chat_lib, st_lib, icons, settings
+│  ├─ images/                    Logos
+│  └─ .streamlit/config.toml     Theme
 ├─ config/column_map.yaml        ServiceNow header aliases → canonical fields
 ├─ src/incident_rag/
 │  ├─ config.py                  Settings (env prefix INCIDENT_RAG_), loads .env

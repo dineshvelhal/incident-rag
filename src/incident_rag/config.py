@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     effort: str = "medium"  # low | medium | high | xhigh | max
     max_tokens: int = 64000
     enable_fallbacks: bool = True
+
+    @field_validator("data_dir", "column_map_path")
+    @classmethod
+    def _from_project_root(cls, v: Path) -> Path:
+        """`./data` means the project's data folder, whichever folder the app or CLI is started from."""
+        return (PROJECT_ROOT / v).resolve()  # an absolute path stays as it is
 
     # Derived paths ------------------------------------------------------------------------------
     @property

@@ -1,4 +1,4 @@
-"""convert -> ingest -> index, as one call. Used by the CLI and the Streamlit sidebar."""
+"""convert -> ingest -> index, as one call. Used by the CLI and the Load data page of the app."""
 
 from __future__ import annotations
 

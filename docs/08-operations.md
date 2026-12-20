@@ -3,7 +3,7 @@
 ## Routine refresh
 
 1. Export incidents from ServiceNow (same columns each time; see the [README](../README.md#exporting-incidents-from-servicenow)).
-2. Drop the CSV into `data/landing/` and run `incident-rag all`, or upload it in the app sidebar and click **Load**.
+2. Drop the CSV into `data/landing/` and run `incident-rag all`, or upload it on the **Load data** page and click **Load**.
 3. Read the summary:
    ```
    convert  incidents_2026-12.csv: 64 incidents -> incidents_20261216T101500_incidents_2026-12.parquet

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="236" height="48" viewBox="0 0 236 48" role="img" aria-label="Incident Analyst">
+  <!-- A magnifying glass over an incident alert: finding the past incidents behind a new one -->
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="alert" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FB923C"/>
+      <stop offset="1" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <line x1="34" y1="34" x2="43" y2="43" stroke="#0D9488" stroke-width="7"/>
+    <circle cx="20.5" cy="20.5" r="16.5" fill="#F0FDFA" stroke="url(#glass)" stroke-width="4.5"/>
+    <polygon points="20.5,12 29,26.5 12,26.5" fill="url(#alert)" stroke="url(#alert)" stroke-width="3.5"/>
+    <line x1="20.5" y1="15.8" x2="20.5" y2="20.8" stroke="#FFFFFF" stroke-width="2.6"/>
+    <circle cx="20.5" cy="25" r="1.5" fill="#FFFFFF"/>
+  </g>
+  <text x="58" y="32" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#E0F2F0">Incident <tspan fill="#5EEAD4">Analyst</tspan></text>
+</svg>

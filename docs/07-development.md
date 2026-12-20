@@ -27,7 +27,7 @@ search, tests) works without a key.
 | `INCIDENT_RAG_EFFORT` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` |
 | `INCIDENT_RAG_MAX_TOKENS` | `64000` | per response |
 | `INCIDENT_RAG_ENABLE_FALLBACKS` | `true` | server-side refusal fallback |
-| `INCIDENT_RAG_DATA_DIR` | `./data` | root of landing / raw / delta |
+| `INCIDENT_RAG_DATA_DIR` | `./data` | root of landing / raw / delta; a relative path starts at the project folder |
 | `INCIDENT_RAG_COLUMN_MAP_PATH` | `./config/column_map.yaml` | CSV header aliases |
 | `INCIDENT_RAG_SOURCE_TIMEZONE` | `UTC` | zone of exported dates |
 | `INCIDENT_RAG_KB_OPENED_BEFORE` | — | keep incidents opened on or after this date out of the knowledge base |
@@ -51,6 +51,27 @@ incident-rag dataset COMMAND       test dataset and ServiceNow load, see 09-inci
 ```
 
 Run the UI with `streamlit run app/streamlit_app.py`.
+
+## App pages
+
+| Page | File in `app/app_pages/` | What it does |
+|---|---|---|
+| Home | `home/home_page.py` | what is loaded, links to the other pages |
+| Ask the analyst | `assistant/chat_page.py` | chat with the agent, sample questions, new conversation |
+| Load data | `data/load_data_page.py` | upload CSV exports, rebuild the search index |
+| Table history | `data/table_history_page.py` | versions of the silver and gold tables, and the search index settings |
+| LLM & RAG settings | `settings/llm_rag_settings_page.py` | model, search and knowledge base settings in use (read-only) |
+
+The sidebar holds only the menu and the status indicators (`configure_sidebar` in `lib/st_lib.py`). It runs on
+every rerun, so it reads table metadata only and never loads the embedding model.
+
+The settings cards are in `lib/settings_view.py`. When you add an LLM or RAG setting to `config.py`, add it there too.
+
+To add a page:
+
+1. Create `app/app_pages/<section>/<name>_page.py`. Start it with `page_header(...)`; never call `st.set_page_config`.
+2. Register it in `app/app_pages/menu.py`, with an icon from `lib/icons.py`.
+3. Run `pytest tests/test_app.py`. It finds the page by itself and renders it; update the expected number of pages.
 
 ## Code map and conventions
 

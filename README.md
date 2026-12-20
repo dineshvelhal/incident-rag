@@ -82,7 +82,7 @@ Chat:
 streamlit run app/streamlit_app.py
 ```
 
-You can also upload CSV exports from the app's sidebar. The first run downloads the embedding model (about 90 MB).
+You can also upload CSV exports on the app's **Load data** page. The first run downloads the embedding model (about 90 MB).
 
 > **Cost:** each question is a paid call to Claude Opus 5.5 with thinking enabled, and an agent
 > turn usually makes several tool calls. Set `INCIDENT_RAG_EFFORT=low` in `.env` to spend less per
@@ -99,7 +99,7 @@ You can also upload CSV exports from the app's sidebar. The first run downloads 
 pytest
 ```
 
-The tests (54) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
+The tests (76) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
 API calls and don't need an API key.
 
 ## Exporting incidents from ServiceNow
