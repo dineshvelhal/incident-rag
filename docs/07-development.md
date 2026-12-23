@@ -59,7 +59,7 @@ Run the UI with `streamlit run app/streamlit_app.py`.
 |---|---|---|
 | Home | `home/home_page.py` | what is loaded, links to the other pages |
 | Ask the analyst | `assistant/chat_page.py` | chat with the agent, sample questions, new conversation |
-| Resolve a ticket | `assistant/resolve_page.py` | choose an open ServiceNow ticket, see all its fields and get a step-by-step resolution |
+| Resolve a ticket | `assistant/resolve_page.py` | choose an open ServiceNow ticket, see its fields and get a step-by-step resolution |
 | Test scores | `assistant/test_scores_page.py` | hidden from the menu, open it at `/test-scores`; scores the resolution workflow on the test tickets, in the background, and shows each result next to the expected answer |
 | Load data | `data/load_data_page.py` | upload CSV exports, rebuild the search index |
 | Table history | `data/table_history_page.py` | versions of the silver and gold tables, and the search index settings |

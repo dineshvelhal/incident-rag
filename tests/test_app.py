@@ -224,7 +224,7 @@ def test_resolve_page_shows_the_steps_and_keeps_them(app, loaded, monkeypatch):
 
     copied = []
     monkeypatch.setattr(copy_button, "copy_button", lambda text, key: copied.append(text))
-    record = {"number": "INC8", "short_description": "Payments slow", "description": "Since 9:00\nTimeouts", "priority": "2 - High", "sys_mod_count": "3"}
+    record = {"number": "INC8", "short_description": "Payments slow", "description": "Since 9:00\nTimeouts", "priority": "2 - High", "reopen_count": "3", "sys_id": "abc123"}
     monkeypatch.setattr(backend, "open_tickets", lambda: {"INC9": "Newest", "INC8": "Payments slow"})
     monkeypatch.setattr(backend, "read_ticket", lambda number: record | {"number": number})
     page = "app_pages/assistant/resolve_page.py"
@@ -236,7 +236,9 @@ def test_resolve_page_shows_the_steps_and_keeps_them(app, loaded, monkeypatch):
     at = next(b for b in at.button if b.label == "Get ticket").click().run()
     box = next(e for e in at.expander if e.label == "Ticket INC8")
     assert box.proto.expanded and "Since 9:00\nTimeouts" in [t.value for t in box.text]
-    assert "2 \\- High" in str(box.table[0].value) and "Updates" in str(box.table[1].value)
+    shown = [m.value for m in box.markdown]
+    assert any("Priority" in v and "2 \\- High" in v for v in shown) and any("Reopen count" in v and "3" in v for v in shown)
+    assert not any("abc123" in v for v in shown)  # hidden field
     assert not box.button and any("no configuration item" in c.value for c in at.caption)
 
     at = next(b for b in at.button if b.label == "Find a resolution").click().run()

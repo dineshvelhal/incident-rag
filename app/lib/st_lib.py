@@ -25,6 +25,21 @@ def configure_page() -> None:
     st.set_page_config(page_title=settings.APP_NAME, page_icon=settings.LOGO_ICON_IMAGE, layout="wide", menu_items={"About": about})
 
 
+def compact_top_padding() -> None:
+    """Less space above the title on every page. Streamlit's own top padding is 6rem."""
+    # Streamlit's top bar is just under 4rem high and covers the page. While the sidebar is open, the bar holds only the
+    # menu on the right, so it is made see-through and lets clicks pass. While the sidebar is closed, the bar also holds
+    # the logo and the button to open it, so the title has to stay below.
+    st.html("""<style>
+      div.stMainBlockContainer { padding-top: 4rem; }
+      .stApp:not(:has([data-testid="stExpandSidebarButton"])) {
+        div.stMainBlockContainer { padding-top: 2rem; }
+        [data-testid="stHeader"] { background: transparent; pointer-events: none; }
+        [data-testid="stHeader"] :is(button, a, [data-testid="stMainMenu"]) { pointer-events: auto; }
+      }
+    </style>""")
+
+
 def configure_sidebar() -> None:
     """Logo and one status caption. Streamlit puts the page menu between them."""
     st.logo(settings.LOGO_IMAGE, icon_image=settings.LOGO_ICON_IMAGE, size=settings.LOGO_SIZE, icon_size="large")
