@@ -13,6 +13,9 @@ Ask questions about your past IT incidents in plain language:
 - *"How many incidents are still open, by priority?"*
 - *"Show INC0010003 and find incidents like it."*
 
+Or give it a new ticket and get a step-by-step resolution, where every step cites the past incidents it comes from.
+If the history holds no reliable fix, it says so.
+
 Incidents exported from ServiceNow as CSV are converted to Parquet and stored in versioned
 Delta Lake tables. They are chunked, embedded locally and searched with hybrid (vector + keyword)
 retrieval. A LangGraph agent powered by Claude answers questions and cites incident numbers.
@@ -99,7 +102,7 @@ You can also upload CSV exports on the app's **Load data** page. The first run d
 pytest
 ```
 
-The tests (76) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
+The tests (99) use the bundled sample CSV, a temporary data folder and a fake embedder. They make no
 API calls and don't need an API key.
 
 ## Exporting incidents from ServiceNow
@@ -129,6 +132,7 @@ CSV, because exported dates carry no offset.
 | `incident-rag index [--full]` | silver → gold chunks + embeddings (incremental) |
 | `incident-rag search "query" [-k 5] [--ci X] [--priority P1] [--state New]` | hybrid search, no LLM |
 | `incident-rag ask "question"` | one question to the agent |
+| `incident-rag resolve INC0010001` | step-by-step resolution of a new ticket, read from ServiceNow (or `--text "..." [--ci X]`) |
 | `incident-rag history` | Delta commit history of both tables |
 | `incident-rag dataset ...` | build 500 test incidents, load them into ServiceNow over REST, pull the history back ([details](docs/09-incident-dataset.md)) |
 

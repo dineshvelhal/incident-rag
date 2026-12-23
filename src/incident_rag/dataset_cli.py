@@ -7,6 +7,7 @@
     verify      compare the tickets in ServiceNow with the dataset
     pull        history tickets from ServiceNow -> landing -> bronze -> silver -> gold
     baseline    measure search on the 100 test tickets (--local needs no ServiceNow)
+    evaluate    score the resolution workflow on the test tickets (costs money)
     unload      delete the dataset tickets from ServiceNow
 """
 
@@ -199,6 +200,28 @@ def cmd_baseline(args) -> None:
                 print(f"  miss: {r['seed_id']} ({r['kind']}) found {r['found']}")
 
 
+def cmd_evaluate(args) -> None:
+    from incident_rag.agent.resolve import Resolver
+    from incident_rag.lake.store import IncidentStore
+    from incident_rag.rag.embeddings import get_embedder
+    from incident_rag.rag.retriever import IncidentSearch
+    from incident_rag.synth.evaluate import EVAL_DIR, evaluate, load_inputs, summarise
+
+    s = get_settings()
+    x = load_inputs(s, args.per_type)
+    out = EVAL_DIR / f"{args.run}.jsonl"
+    resolver = Resolver(s, IncidentStore(s), IncidentSearch(s, get_embedder(s.embedding_model)))
+
+    def progress(r: dict) -> None:
+        print(f"  {r['seed_id']} " + (f"FAILED {r['error']}" if "error" in r else f"{r['kind']:<13} {r['verdict']:<15} {'ok' if r['verdict_right'] else 'WRONG'}"), flush=True)
+
+    rows = evaluate(resolver, x.test, x.truth, x.labels, x.to_seed, out, progress)
+    print("\n".join(summarise(rows)))
+    print(f"Details: {out}")
+    if len(rows) < len(x.test):
+        sys.exit(f"{len(x.test) - len(rows)} tickets failed. Run the command again to retry them.")
+
+
 def cmd_unload(args) -> None:
     loader = _loader(get_settings())
     n = len(set(loader.manifest()) & set(loader.loaded()))
@@ -231,5 +254,10 @@ def add_parser(sub) -> None:
     b.add_argument("--local", action="store_true", help="use the dataset files instead of the knowledge base")
     b.add_argument("--misses", action="store_true", help="list test tickets with no relevant result")
     b.set_defaults(func=cmd_baseline)
+
+    e = d.add_parser("evaluate", help="score the resolution workflow on the test tickets (costs money)")
+    e.add_argument("--per-type", type=int, help="only this many tickets of each type")
+    e.add_argument("--run", default="resolve", help="name of the results file; a finished ticket is not run again under the same name")
+    e.set_defaults(func=cmd_evaluate)
 
     d.add_parser("unload", help="delete the dataset tickets from ServiceNow").set_defaults(func=cmd_unload)

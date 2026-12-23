@@ -46,6 +46,7 @@ incident-rag index [--full]        silver → gold (incremental; --full re-embed
 incident-rag all [--full] [--keep] all three
 incident-rag search QUERY [-k N] [--ci X] [--priority P1] [--state S]
 incident-rag ask QUESTION          one-shot agent call
+incident-rag resolve NUMBER         resolution of a ServiceNow ticket; or --text "..." [--ci X]
 incident-rag history [--limit N]   Delta commits of both tables
 incident-rag dataset COMMAND       test dataset and ServiceNow load, see 09-incident-dataset.md
 ```
@@ -58,6 +59,8 @@ Run the UI with `streamlit run app/streamlit_app.py`.
 |---|---|---|
 | Home | `home/home_page.py` | what is loaded, links to the other pages |
 | Ask the analyst | `assistant/chat_page.py` | chat with the agent, sample questions, new conversation |
+| Resolve a ticket | `assistant/resolve_page.py` | choose an open ServiceNow ticket, see all its fields and get a step-by-step resolution |
+| Test scores | `assistant/test_scores_page.py` | hidden from the menu, open it at `/test-scores`; scores the resolution workflow on the test tickets, in the background, and shows each result next to the expected answer |
 | Load data | `data/load_data_page.py` | upload CSV exports, rebuild the search index |
 | Table history | `data/table_history_page.py` | versions of the silver and gold tables, and the search index settings |
 | LLM & RAG settings | `settings/llm_rag_settings_page.py` | model, search and knowledge base settings in use (read-only) |
@@ -95,6 +98,7 @@ pytest
 | `tests/test_retrieval_and_tools.py` | hybrid ranking, every filter, similar-incident search, LangChain retriever wrapper, all four tools, tools before any data exists |
 | `tests/test_synth.py` | dataset catalogue, schedule, writer with a fake Claude client, validation, baseline |
 | `tests/test_servicenow.py` | REST client, load, date repair, duplicates after a timeout, read-back, pull, unload, all against an in-memory instance |
+| `tests/test_resolve.py` | resolution workflow with a scripted model, citation check, scoring, ticket lookup |
 | `tests/test_kb_guard.py` | test tickets stay out of silver and gold |
 | `tests/test_agent_config.py` | the Claude request payload (no temperature, effort, adaptive thinking, fallbacks), graph builds |
 

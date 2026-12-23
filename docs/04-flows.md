@@ -128,3 +128,26 @@ flowchart LR
 - The full history is replayed to Claude each turn, unedited. This is required because Opus 5.5 checks that replayed thinking blocks belong to an unmodified conversation (see [06](06-agent-and-tools.md#claude-model-settings)).
 - Opening another page while an answer is being written stops it. The conversation is kept, and the next question continues from the checkpoint before the stopped one, so the agent never sees a tool call without its result.
 - Memory lives in process memory and is lost on restart. [08 Roadmap](08-operations.md#roadmap) covers persistent checkpointers.
+
+## 4.6 Resolving a ticket
+
+```mermaid
+flowchart LR
+    T[New ticket] --> S[search<br/>15 most similar incidents<br/>of the same application]
+    S --> D{diagnose<br/>Claude: which known<br/>causes fit?}
+    D -- none --> N[No precedent:<br/>no steps, closest incidents only]
+    D -- one or more --> L[newer<br/>later incidents like<br/>the chosen ones]
+    L --> W[write<br/>Claude: steps with citations]
+    W --> C{check<br/>every step traced<br/>to a record?}
+    C -- no, first time --> W
+    C -- yes, or second time --> R[Resolution]
+```
+
+`agent/resolve.py` is a fixed LangGraph workflow, not the chat agent. Claude makes two decisions in it; code does the rest:
+
+- **15 incidents, not 5.** With 5, a third of the test tickets with several possible causes miss one of them.
+- **A separate step for newer fixes.** Search ranks by similarity, so incidents closed with an old workaround often come before the newer permanent fix.
+- **The decision follows from the causes.** None is "no precedent", one is "known problem", more are "several possible causes" with a check that tells them apart.
+- **The check is code.** Each step must cite incidents that were read, and versions, settings and larger numbers must appear in the records. Claude gets one chance to correct the answer. Anything still open is shown to the user.
+
+The new ticket is never saved to the knowledge base.

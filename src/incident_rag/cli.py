@@ -6,6 +6,7 @@
     all       convert + ingest + index
     search    run a hybrid search from the terminal (no LLM)
     ask       ask the agent one question (needs ANTHROPIC_API_KEY)
+    resolve   step-by-step resolution of a new ticket (needs ANTHROPIC_API_KEY)
     history   Delta commit history of both tables
     dataset   build the test dataset and load it into ServiceNow
 """
@@ -82,6 +83,22 @@ def cmd_ask(args) -> None:
     print(out["messages"][-1].text)
 
 
+def cmd_resolve(args) -> None:
+    from incident_rag.agent.resolve import Resolver, Ticket, to_markdown
+    from incident_rag.lake.store import IncidentStore
+    from incident_rag.rag.retriever import IncidentSearch
+
+    s = get_settings()
+    if args.number:
+        from incident_rag.servicenow.client import ServiceNowClient
+        from incident_rag.servicenow.ticket import fetch_ticket
+
+        ticket = fetch_ticket(ServiceNowClient.from_settings(s), args.number)
+    else:
+        ticket = Ticket(args.text, ci=args.ci)
+    print(to_markdown(Resolver(s, IncidentStore(s), IncidentSearch(s, _embedder())).resolve(ticket)))
+
+
 def cmd_history(args) -> None:
     from incident_rag.lake.store import table_history
 
@@ -123,6 +140,13 @@ def main(argv: list[str] | None = None) -> None:
     q = sub.add_parser("ask", help="ask the agent one question")
     q.add_argument("question")
     q.set_defaults(func=cmd_ask)
+
+    r = sub.add_parser("resolve", help="step-by-step resolution of a new ticket")
+    what = r.add_mutually_exclusive_group(required=True)
+    what.add_argument("number", nargs="?", help="incident number, read from ServiceNow")
+    what.add_argument("--text", help="the problem, instead of a number")
+    r.add_argument("--ci", help="configuration item, with --text")
+    r.set_defaults(func=cmd_resolve)
 
     h = sub.add_parser("history", help="Delta commit history")
     h.add_argument("--limit", type=int, default=20)

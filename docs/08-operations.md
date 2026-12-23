@@ -74,10 +74,12 @@ Bronze files in `data/raw/` are the replayable record of every export. Keep them
 
 - Embeddings and search are local and free.
 - Each question costs Claude tokens: system prompt + conversation history + tool results (about 1–5k tokens per search result set) + the answer. At the default `medium` effort, a typical question with 1–3 tool calls costs a few cents on `claude-opus-5-5` ($4 / $20 per million input/output tokens).
+- Resolving one ticket costs about 4 to 12 cents and takes about 20 seconds.
 - Long conversations resend their history each turn. Start a **New conversation** when switching topics.
 
 ## Security and data handling
 
+- **Resolve a ticket** lists the open incidents and reads the chosen one with the ServiceNow login in `.env`. It never writes to ServiceNow. The login needs read access to incidents and to configuration items; without the second, the search is not limited to the ticket's application.
 - Incident text returned by tools is sent to the Claude API. Don't load data that must not leave the network.
 - `.env` holds the API key and, if used, the ServiceNow password. It is git-ignored. Never commit it.
 - Tools are read-only. `incident_stats` cannot run arbitrary SQL.
@@ -92,5 +94,5 @@ Bronze files in `data/raw/` are the replayable record of every export. Keep them
 | More record types | problems, changes, KB articles, using the same medallion pattern with a `record_type` column |
 | Re-ranking | cross-encoder over the top 20 fused hits once data grows |
 | Scale-out search | ANN index (LanceDB / FAISS) behind `IncidentSearch` at around 1M chunks |
-| Evaluation set | search is measured by `incident-rag dataset baseline`. Still open: scoring the quality of answers |
+| Evaluation set | search is measured by `incident-rag dataset baseline`. the resolution workflow by `incident-rag dataset evaluate`. Still open: scoring the chat assistant |
 | Access control | SSO in front of the app. Filter by assignment group per user. |

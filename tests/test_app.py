@@ -70,7 +70,7 @@ def texts(at) -> str:
 
 def test_every_page_file_is_in_the_menu():
     menu = Path(APP / "app_pages" / "menu.py").read_text(encoding="utf-8")
-    assert len(PAGES) == 5 and all(f'"{p}"' in menu for p in PAGES)
+    assert len(PAGES) == 7 and all(f'"{p}"' in menu for p in PAGES)
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -201,3 +201,116 @@ def test_settings_page_shows_every_llm_and_rag_setting_but_no_secrets(app, monke
         assert f"`{v}`" in shown, v
     assert "Fallback model `off`" in shown and "Resolved or Closed only `on`" in shown
     assert "top-secret" not in shown and "test-key-not-used" not in shown
+
+
+def test_resolve_page_shows_the_steps_and_keeps_them(app, loaded, monkeypatch):
+    from incident_rag.agent.resolve import Cause, Option, Resolution, Result, Step
+
+    class FakeResolver:
+        store = backend.get_bundle().store
+
+        def stream(self, ticket):
+            self.ticket = ticket
+            yield "search", {}
+
+        def result(self, state):
+            o = Option(cause="Leak", permanent=True, steps=[Step(action="Deploy 1.2", incidents=["INC1"])], verify="Watch it", replaces="Restarts")
+            return Result(self.ticket, "clear_match", "r", Resolution(summary="Known leak.", check_first=None, options=[o]),
+                          [Cause(cause="Leak", incidents=["INC1"], why="w")], [{"incident_id": "INC1", "short_description": "Pool"}])
+
+    fake = FakeResolver()
+    monkeypatch.setattr(backend, "get_resolver", lambda: fake)
+    from lib import copy_button
+
+    copied = []
+    monkeypatch.setattr(copy_button, "copy_button", lambda text, key: copied.append(text))
+    record = {"number": "INC8", "short_description": "Payments slow", "description": "Since 9:00\nTimeouts", "priority": "2 - High", "sys_mod_count": "3"}
+    monkeypatch.setattr(backend, "open_tickets", lambda: {"INC9": "Newest", "INC8": "Payments slow"})
+    monkeypatch.setattr(backend, "read_ticket", lambda number: record | {"number": number})
+    page = "app_pages/assistant/resolve_page.py"
+    at = app.run().switch_page(page).run()
+    assert at.selectbox[0].options == ["INC9 - Newest", "INC8 - Payments slow"]
+    assert "Find a resolution" not in [b.label for b in at.button]  # only once a ticket is loaded
+
+    at.selectbox[0].select("INC8")
+    at = next(b for b in at.button if b.label == "Get ticket").click().run()
+    box = next(e for e in at.expander if e.label == "Ticket INC8")
+    assert box.proto.expanded and "Since 9:00\nTimeouts" in [t.value for t in box.text]
+    assert "2 \\- High" in str(box.table[0].value) and "Updates" in str(box.table[1].value)
+    assert not box.button and any("no configuration item" in c.value for c in at.caption)
+
+    at = next(b for b in at.button if b.label == "Find a resolution").click().run()
+    assert not at.exception and "Known leak." in at.success[0].value and fake.ticket.ci is None
+    assert "Deploy 1.2" in texts(at)
+    assert not next(e for e in at.expander if e.label == "Ticket INC8").proto.expanded  # makes room for the result
+    assert "Copy as text" not in [e.label for e in at.expander] and "Deploy 1.2" in copied[-1]  # a button, not an expander
+    at = at.switch_page("app_pages/home/home_page.py").run().switch_page(page).run()
+    assert "Known leak." in at.success[0].value and at.selectbox[0].value == "INC8"
+    at = next(b for b in at.button if b.label == "Get ticket").click().run()
+    assert next(e for e in at.expander if e.label == "Ticket INC8").proto.expanded and not at.success
+
+
+def test_resolve_page_shows_a_servicenow_error(app, loaded, monkeypatch):
+    from incident_rag.servicenow.client import ServiceNowError
+
+    def fail():
+        raise ServiceNowError("Login failed")
+
+    monkeypatch.setattr(backend, "open_tickets", fail)
+    at = app.run().switch_page("app_pages/assistant/resolve_page.py").run()
+    assert not at.exception and "Login failed" in at.error[0].value
+
+
+@pytest.fixture
+def scores(app, loaded, monkeypatch, tmp_path):
+    """The scores page with one good and one bad saved result, and a scoring function that waits to be stopped."""
+    import threading
+
+    from incident_rag.synth import evaluate as ev
+    from lib import scoring
+
+    (loaded.data_dir / "servicenow_manifest.jsonl").write_text('{"number": "INC1", "seed_id": "irag-test-0004"}\n', encoding="utf-8")
+    base = {"family": "f", "reasoning": "Because.", "warnings": [], "causes_wrong": [], "usd": 0.1}
+    good = base | {"seed_id": "irag-test-0004", "kind": "no_precedent", "verdict": "no_precedent", "verdict_right": True, "causes_found": None,
+                   "causes_expected": None, "resolution": None, "grade": None}
+    bad = base | {"seed_id": "irag-test-0001", "kind": "known", "verdict": "several_causes", "verdict_right": False, "causes_found": 1, "causes_expected": 1,
+                  "resolution": {"summary": "s", "check_first": "c", "options": []},
+                  "grade": {"steps_expected": 4, "steps_found": 3, "harmful": ["rm -rf"], "check_right": None, "newer_fix": None}}
+    monkeypatch.setattr(ev, "EVAL_DIR", tmp_path / "eval")
+    (tmp_path / "eval").mkdir()
+    (tmp_path / "eval" / "resolve.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (good, bad)), encoding="utf-8")
+    begun, calls = threading.Event(), []
+
+    def fake(resolver, test, truth, labels, to_seed, out, progress, stopped):
+        calls.append(len(test))
+        begun.set()
+        while not stopped():
+            threading.Event().wait(0.01)
+
+    monkeypatch.setattr(scoring, "evaluate", fake)
+    yield app.run().switch_page("app_pages/assistant/test_scores_page.py").run(), calls, begun
+    scoring.get_scoring().stop()
+
+
+def test_scores_page_shows_results(scores):
+    at, _, _ = scores
+    assert not at.exception, [e.value for e in at.exception]
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Tickets scored"] == "2/100" and metrics["Right decision"] == "50%" and metrics["Steps found"] == "75%" and metrics["Harmful steps"] == "1"
+    table = at.dataframe[0].value
+    assert table["problems"].tolist() == ["wrong decision, steps missed, harmful step", ""]  # problems first
+
+
+def test_scoring_costs_money_so_it_asks_first_and_can_be_stopped(scores):
+    from lib import scoring
+
+    at, calls, begun = scores
+    at = next(b for b in at.button if b.label.startswith("Score ")).click().run()
+    assert "costs about" in texts(at) and not calls  # nothing runs before the confirmation
+    next(b for b in at.button if b.label == "Start").click().run()
+    assert begun.wait(5) and len(calls) == 1
+    run = scoring.get_scoring()
+    assert run.running and not run.start(None, None, None, 1)  # never two at once
+    run.stop()
+    run._thread.join(5)
+    assert not run.running

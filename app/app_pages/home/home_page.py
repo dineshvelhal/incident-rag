@@ -22,6 +22,9 @@ with st.grid(columns="auto", min_column_width=260, gap="medium", border=True):
         st.page_link("app_pages/assistant/chat_page.py", label="Ask the analyst", icon=icons.CHAT_ICON)
         st.caption("Find similar past incidents, what fixed them, and trends. Answers cite incident numbers.")
     with st.container():
+        st.page_link("app_pages/assistant/resolve_page.py", label="Resolve a ticket", icon=icons.RESOLVE_ICON)
+        st.caption("Get a step-by-step resolution for a new ticket, taken from past incidents.")
+    with st.container():
         st.page_link("app_pages/data/load_data_page.py", label="Load data", icon=icons.LOAD_ICON)
         st.caption("Upload ServiceNow CSV exports or rebuild the search index.")
     with st.container():

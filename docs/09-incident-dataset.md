@@ -56,6 +56,7 @@ Tickets carry a neutral id such as `irag-hist-0001` in the ServiceNow field `cor
 | `incident-rag dataset verify` | compares all 500 tickets with the dataset |
 | `incident-rag dataset pull` | history from ServiceNow into bronze, silver and gold |
 | `incident-rag dataset baseline` | measures search on the real knowledge base |
+| `incident-rag dataset evaluate [--per-type N] [--run NAME]` | scores the resolution workflow on the test tickets (paid, about 8 cents a ticket). Saves each result in `data/eval/NAME.jsonl` and continues there if stopped. The **Test scores** page (not in the menu, open `/test-scores`) does the same and shows the results |
 | `incident-rag dataset unload` | **permanently deletes** the dataset tickets that this machine created |
 
 ## Settings
